@@ -1204,6 +1204,13 @@ a:hover {
   opacity: 1;
   border-bottom-color: var(--blue-600);
 }
+.dashboard-tabs {
+  display: grid;
+  gap: 16px;
+}
+.view-tabs-sm .view-tab {
+  font-size: clamp(1.35rem, 2.2vw, 1.75rem);
+}
 .view-tab:focus-visible {
   outline: 3px solid var(--focus);
   outline-offset: 4px;
