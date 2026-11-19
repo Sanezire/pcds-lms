@@ -49,7 +49,7 @@ function DashboardTabs() {
         ))}
       </div>
       <div id="dash-tabpanel" role="tabpanel" aria-labelledby={`dash-tab-${tab.id}`}>
-        {tab.id === 'messages' ? <MessageConfiguration /> : <ManualAttendance />}
+        {tab.id === 'messages' ? <MessageConfiguration inTab /> : <ManualAttendance inTab />}
       </div>
     </div>
   );

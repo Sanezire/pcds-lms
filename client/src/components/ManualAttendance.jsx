@@ -418,7 +418,7 @@ export function EntryGroups({ groups, dayCounts, today, busyId, onOpen, onEdit, 
   });
 }
 
-export default function ManualAttendance() {
+export default function ManualAttendance({ inTab = false }) {
   const searchId = useId();
   const dateId = useId();
   const [data, setData] = useState(null);
@@ -539,13 +539,15 @@ export default function ManualAttendance() {
   }
 
   return (
-    <section className="panel" aria-labelledby="manual-h">
+    <section className="panel" aria-labelledby={inTab ? undefined : 'manual-h'}>
       <div className="panel-head" ref={topRef}>
         <div>
-          <h2 id="manual-h" className="title-with-icon">
-            <img className="title-icon" src="/images/manual_attendance_icon.png" alt="" />
-            Manual Attendance
-          </h2>
+          {!inTab && (
+            <h2 id="manual-h" className="title-with-icon">
+              <img className="title-icon" src="/images/manual_attendance_icon.png" alt="" />
+              Manual Attendance
+            </h2>
+          )}
           <p className="muted">For students without an RFID card.</p>
         </div>
         <button type="button" className="btn btn-primary btn-lg" onClick={openNewEntry}>

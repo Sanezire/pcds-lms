@@ -552,15 +552,17 @@ function IdMessages() {
   );
 }
 
-export default function MessageConfiguration() {
+export default function MessageConfiguration({ inTab = false }) {
   return (
-    <section className="panel" aria-labelledby="msgcfg-h">
+    <section className="panel" aria-labelledby={inTab ? undefined : 'msgcfg-h'}>
       <div className="panel-head">
         <div>
-          <h2 id="msgcfg-h" className="title-with-icon">
-            <img className="title-icon" src="/images/message_configuration_icon.png" alt="" />
-            Message Configuration
-          </h2>
+          {!inTab && (
+            <h2 id="msgcfg-h" className="title-with-icon">
+              <img className="title-icon" src="/images/message_configuration_icon.png" alt="" />
+              Message Configuration
+            </h2>
+          )}
           <p className="muted">Sent messages appear on the kiosk as a pop-up. ID messages appear as a notification when the ID is scanned.</p>
         </div>
       </div>
