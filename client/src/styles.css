@@ -2190,6 +2190,15 @@ select.field-select[name="role"] { width: 100%; }
 .analytics-toolbar p {
   margin: 0;
 }
+.analytics-toolbar {
+  align-items: flex-end;
+}
+.analytics-toolbar-end {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
 .analytics-toolbar .btn,
 .export-btn {
   display: inline-flex;
@@ -2862,4 +2871,39 @@ select.field-select[name="role"] { width: 100%; }
 @media (max-width: 760px) {
   .account-filters { grid-template-columns: 1fr 1fr; }
   .account-search { grid-column: 1 / -1; }
+}
+
+/* Category label (Faculty / Visitor) beside a name. The dot carries the colour;
+   the text stays in the normal ink. */
+.cat-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-right: 8px;
+  padding: 1px 8px 1px 7px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--ink);
+  background: var(--status-muted-bg);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  vertical-align: 1px;
+  white-space: nowrap;
+}
+.cat-badge::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--series-1);
+}
+.cat-faculty::before {
+  background: var(--series-2);
+}
+.cat-visitor::before {
+  background: var(--series-4);
+}
+.entry-category-pick {
+  margin-bottom: 12px;
 }

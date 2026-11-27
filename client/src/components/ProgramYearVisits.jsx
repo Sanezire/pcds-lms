@@ -204,7 +204,8 @@ export default function ProgramYearVisits() {
           <h2 id="py-h">Library Visits by Academic Program and Year Level</h2>
           <p className="muted">
             Which programs and year levels account for the recorded visits. Each student counts once per day, using
-            the program and year level on their student record.
+            the program and year level on their student record. Students only: faculty and visitors have no program
+            or year level.
           </p>
         </div>
         <ExportMenu chart="programs" filters={exportFilters} choices={choices} />

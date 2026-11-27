@@ -8,6 +8,7 @@ import { ROLES } from '../config.js';
 export const CHART_IDS = ['summary', 'trends', 'peak', 'programs'];
 const FORMATS = ['pdf', 'csv'];
 
+const CATEGORY_VALUES = ['student', 'faculty', 'visitor'];
 const SUMMARY_RANGES = ['last7', 'last30', 'month', 'last90', 'year', 'custom'];
 const PEAK_GROUPS = ['hour', 'weekday', 'month'];
 const PROGRAM_RANGES = ['all', 'year', 'lastYear', 'last90', 'month', 'last30', 'custom'];
@@ -63,21 +64,27 @@ function rangeOptions(f, ranges, fallback) {
   return q;
 }
 
+// Students, faculty or visitors only; left out (or '') means everyone.
+function withCategory(q, f) {
+  if (f.category !== undefined && f.category !== '') q.category = oneOf(f.category, CATEGORY_VALUES, 'Category');
+  return q;
+}
+
 function parseSummary(f) {
-  onlyKeys(f, ['range', 'from', 'to']);
-  return { query: rangeOptions(f, SUMMARY_RANGES, 'last30') };
+  onlyKeys(f, ['range', 'from', 'to', 'category']);
+  return { query: withCategory(rangeOptions(f, SUMMARY_RANGES, 'last30'), f) };
 }
 
 function parsePeak(f) {
-  onlyKeys(f, ['range', 'from', 'to', 'group']);
+  onlyKeys(f, ['range', 'from', 'to', 'group', 'category']);
   return {
-    query: rangeOptions(f, SUMMARY_RANGES, 'last30'),
+    query: withCategory(rangeOptions(f, SUMMARY_RANGES, 'last30'), f),
     group: f.group === undefined ? 'hour' : oneOf(f.group, PEAK_GROUPS, 'Grouping'),
   };
 }
 
 function parseTrends(f) {
-  onlyKeys(f, ['report', 'month', 'year', 'years', 'from', 'to', 'chartType']);
+  onlyKeys(f, ['report', 'month', 'year', 'years', 'from', 'to', 'chartType', 'category']);
   if (f.report === undefined) throw httpError(400, 'Choose a reporting period.');
   const report = oneOf(f.report, TREND_REPORTS, 'Reporting period');
   const allowedFor = {
@@ -88,7 +95,7 @@ function parseTrends(f) {
     custom: ['report', 'from', 'to', 'chartType'],
   };
   for (const key of Object.keys(f)) {
-    if (!allowedFor[report].includes(key)) throw httpError(400, `${short(key)} does not apply to this report.`);
+    if (key !== 'category' && !allowedFor[report].includes(key)) throw httpError(400, `${short(key)} does not apply to this report.`);
   }
 
   const q = { report };
@@ -114,7 +121,7 @@ function parseTrends(f) {
     q.to = day(f.to, 'End date');
   }
   return {
-    query: q,
+    query: withCategory(q, f),
     chartType: f.chartType === undefined ? null : oneOf(f.chartType, CHART_TYPES, 'Chart type'),
   };
 }

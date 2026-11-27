@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api, cachedAnswer } from '../api.js';
 import { useLiveReload } from '../live.js';
+import CategoryFilter, { useWho } from './CategoryFilter.jsx';
 import ExportMenu from './ExportMenu.jsx';
 
 const REPORTS = [
@@ -287,6 +288,7 @@ export default function LibraryVisitTrends() {
     setPicked((p) => (p.length ? p : data.years.slice(-2).map(String)));
   }, [data]);
 
+  const [who] = useWho();
   const customErr = report === 'custom' && from && to && from > to ? 'The start date cannot be after the end date.' : '';
   const compareErr = report === 'compare' && picked.length < 2 ? 'Choose at least two years to compare.' : '';
   const ready =
@@ -298,6 +300,7 @@ export default function LibraryVisitTrends() {
     const quiet = silent.current;
     silent.current = false;
     const qs = new URLSearchParams({ report });
+    if (who) qs.set('category', who);
     if (report === 'daily' && month) qs.set('month', month);
     if (report === 'monthly' && year) qs.set('year', year);
     if (report === 'compare') qs.set('years', [...picked].sort().join(','));
@@ -325,7 +328,7 @@ export default function LibraryVisitTrends() {
       .finally(() => {
         if (id === latest.current) setLoading(false);
       });
-  }, [report, month, year, picked, from, to, ready, refreshKey]);
+  }, [report, month, year, picked, from, to, who, ready, refreshKey]);
 
   useLiveReload(['attendance'], () => {
     silent.current = true;
@@ -380,7 +383,7 @@ export default function LibraryVisitTrends() {
   // What the report is made from: the selection behind the data on screen.
   let exportFilters = null;
   if (current && ready) {
-    exportFilters = { report, chartType: type };
+    exportFilters = { report, chartType: type, ...(who ? { category: who } : {}) };
     if (report === 'daily') exportFilters.month = current.label;
     if (report === 'monthly') exportFilters.year = current.label;
     if (report === 'compare') exportFilters.years = current.series.map((s) => String(s.year));
@@ -394,13 +397,14 @@ export default function LibraryVisitTrends() {
           <h2 id="trends-h">Library Visit Trends</h2>
           <p className="muted">
             See how library usage changes over time. Pick a reporting period to view daily, monthly or yearly visit
-            counts, or compare years. A student counts once per day.
+            counts, or compare years. A person counts once per day.
           </p>
         </div>
         <ExportMenu chart="trends" filters={exportFilters} />
       </div>
 
       <div className="analytics-controls">
+        <CategoryFilter />
         <div className="filter">
           <label htmlFor="t-report">Reporting period</label>
           <select id="t-report" className="field-select" value={report} onChange={onReport}>

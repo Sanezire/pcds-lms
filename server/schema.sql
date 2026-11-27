@@ -60,6 +60,44 @@ CREATE TABLE IF NOT EXISTS students_data (
   CONSTRAINT chk_students_data_year CHECK (year_level BETWEEN 1 AND 6)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Faculty records (teachers and instructors). Like students_data: a card tap sends
+-- the RFID number, which is looked up here. faculty_id is the employee ID.
+CREATE TABLE IF NOT EXISTS faculty_data (
+  id          BIGINT UNSIGNED  NOT NULL AUTO_INCREMENT,
+  rfid_number VARCHAR(32)      NULL,
+  faculty_id  VARCHAR(20)      NOT NULL,
+  full_name   VARCHAR(100)     NOT NULL,
+  department  VARCHAR(100)     NOT NULL,
+  gender      ENUM('male', 'female', 'other') NOT NULL,
+  status      ENUM('active', 'inactive') NOT NULL DEFAULT 'active',
+  created_at  DATETIME         NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at  DATETIME         NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_faculty_data_rfid (rfid_number),
+  UNIQUE KEY uq_faculty_data_faculty (faculty_id),
+  CONSTRAINT chk_faculty_data_rfid CHECK (rfid_number REGEXP '^[0-9A-Fa-f]+$'),
+  CONSTRAINT chk_faculty_data_faculty CHECK (faculty_id REGEXP '^[A-Z0-9][A-Z0-9-]{2,19}$')
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Visitor records (guests from outside the school). visitor_id is assigned by the
+-- server (VIS-00001, VIS-00002, ...). rfid_number is the visitor pass card, if any.
+-- affiliation is the visitor's school, office or organization ('' when not given).
+CREATE TABLE IF NOT EXISTS visitors_data (
+  id          BIGINT UNSIGNED  NOT NULL AUTO_INCREMENT,
+  rfid_number VARCHAR(32)      NULL,
+  visitor_id  VARCHAR(20)      NOT NULL,
+  full_name   VARCHAR(100)     NOT NULL,
+  affiliation VARCHAR(100)     NOT NULL DEFAULT '',
+  gender      ENUM('male', 'female', 'other') NOT NULL,
+  status      ENUM('active', 'inactive') NOT NULL DEFAULT 'active',
+  created_at  DATETIME         NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at  DATETIME         NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_visitors_data_rfid (rfid_number),
+  UNIQUE KEY uq_visitors_data_visitor (visitor_id),
+  CONSTRAINT chk_visitors_data_rfid CHECK (rfid_number REGEXP '^[0-9A-Fa-f]+$')
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- Library attendance: one row per visit. type says how it was taken: 'rfid' (card
 -- tap on the kiosk) or 'manual' (entered by staff). Name, student ID, course, year
 -- level and gender come from the student's record in students_data. time_out stays
@@ -75,6 +113,34 @@ CREATE TABLE IF NOT EXISTS attendance (
   KEY idx_attendance_student_time_in (student_data_id, time_in),
   KEY idx_attendance_type_time_in (type, time_in),
   CONSTRAINT fk_attendance_student_data FOREIGN KEY (student_data_id) REFERENCES students_data (id) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Faculty and visitor attendance: same layout as attendance (one row per visit),
+-- each linked to its own records table.
+CREATE TABLE IF NOT EXISTS faculty_attendance (
+  id              BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  faculty_data_id BIGINT UNSIGNED NOT NULL,
+  type            ENUM('rfid', 'manual') NOT NULL,
+  time_in         DATETIME        NOT NULL,
+  time_out        DATETIME        NULL,
+  PRIMARY KEY (id),
+  KEY idx_faculty_attendance_time_in (time_in),
+  KEY idx_faculty_attendance_person_time_in (faculty_data_id, time_in),
+  KEY idx_faculty_attendance_type_time_in (type, time_in),
+  CONSTRAINT fk_faculty_attendance_faculty_data FOREIGN KEY (faculty_data_id) REFERENCES faculty_data (id) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS visitor_attendance (
+  id              BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  visitor_data_id BIGINT UNSIGNED NOT NULL,
+  type            ENUM('rfid', 'manual') NOT NULL,
+  time_in         DATETIME        NOT NULL,
+  time_out        DATETIME        NULL,
+  PRIMARY KEY (id),
+  KEY idx_visitor_attendance_time_in (time_in),
+  KEY idx_visitor_attendance_person_time_in (visitor_data_id, time_in),
+  KEY idx_visitor_attendance_type_time_in (type, time_in),
+  CONSTRAINT fk_visitor_attendance_visitor_data FOREIGN KEY (visitor_data_id) REFERENCES visitors_data (id) ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Custom messages shown on the kiosk when a specific student ID is scanned:

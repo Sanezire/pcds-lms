@@ -4,8 +4,11 @@ import { api, cachedAnswer } from '../api.js';
 import { useLiveReload, useNow } from '../live.js';
 import Pagination from '../components/Pagination.jsx';
 import AnalyticsHub from '../components/AnalyticsHub.jsx';
+import CategoryBadge from '../components/CategoryBadge.jsx';
+import { CATEGORY_FILTERS, categoryOf } from '../categories.js';
 
 const EMPTY = {
+  category: '',
   course: '',
   gender: '',
   type: '',
@@ -34,7 +37,7 @@ function toMinutes(h, m) {
 
 function buildParams(f) {
   const params = new URLSearchParams();
-  for (const key of ['course', 'gender', 'type', 'status']) if (f[key]) params.set(key, f[key]);
+  for (const key of ['category', 'course', 'gender', 'type', 'status']) if (f[key]) params.set(key, f[key]);
   const min = toMinutes(f.minH, f.minM);
   const max = toMinutes(f.maxH, f.maxM);
   if (min !== null) params.set('minMinutes', String(min));
@@ -142,7 +145,8 @@ function AttendanceLogs() {
     r.active ? Math.max(Math.floor((now - new Date(r.timeIn).getTime()) / 60000), 0) : r.durationMinutes;
 
   const set = (name) => (e) => {
-    setFilters((f) => ({ ...f, [name]: e.target.value }));
+    // The course list depends on who is shown, so a new category starts it over.
+    setFilters((f) => ({ ...f, [name]: e.target.value, ...(name === 'category' ? { course: '' } : {}) }));
     setPage(1);
   };
   const onReset = () => {
@@ -160,6 +164,7 @@ function AttendanceLogs() {
   const isFiltered = Object.keys(EMPTY).some((k) => filters[k] !== '');
 
   const records = data?.records || [];
+  const groupLabel = filters.category ? categoryOf(filters.category).groupLabel : 'Course / department';
   const hidesRfid = Boolean(filters.course || filters.gender);
 
   return (
@@ -167,9 +172,19 @@ function AttendanceLogs() {
       <form className="panel filters" onSubmit={(e) => e.preventDefault()} noValidate>
         <div className="filter-grid">
           <div className="filter">
-            <label htmlFor="f-course">Course</label>
+            <label htmlFor="f-category">Category</label>
+            <select id="f-category" className="field-select" value={filters.category} onChange={set('category')}>
+              {CATEGORY_FILTERS.map((c) => (
+                <option key={c.value || 'all'} value={c.value}>
+                  {c.value ? c.label : 'Students, faculty and visitors'}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="filter">
+            <label htmlFor="f-course">{groupLabel}</label>
             <select id="f-course" className="field-select" value={filters.course} onChange={set('course')}>
-              <option value="">All courses</option>
+              <option value="">All</option>
               {(data?.options.courses || []).map((c) => (
                 <option key={c} value={c}>
                   {c}
@@ -217,7 +232,7 @@ function AttendanceLogs() {
               Reset filters
             </button>
           </div>
-          <p className="hint">Leave a side empty for no limit. Students still in are counted from Time In until now.</p>
+          <p className="hint">Leave a side empty for no limit. Anyone still in is counted from Time In until now.</p>
         </fieldset>
 
         {formError && (
@@ -259,9 +274,9 @@ function AttendanceLogs() {
             <table className="stats-table">
               <thead>
                 <tr>
-                  <th scope="col">Student</th>
-                  <th scope="col">Student ID</th>
-                  <th scope="col">Course</th>
+                  <th scope="col">Name</th>
+                  <th scope="col">ID</th>
+                  <th scope="col">{groupLabel}</th>
                   <th scope="col">Gender</th>
                   <th scope="col">Time In</th>
                   <th scope="col">Time Out</th>
@@ -272,7 +287,15 @@ function AttendanceLogs() {
               <tbody>
                 {records.map((r) => (
                   <tr key={r.key}>
-                    <td className="strong">{r.name}</td>
+                    <td className="strong">
+                      {r.name}
+                      {r.category !== 'student' && (
+                        <>
+                          {' '}
+                          <CategoryBadge category={r.category} />
+                        </>
+                      )}
+                    </td>
                     <td>{r.studentId}</td>
                     <td>{r.course || <span className="muted">Not recorded</span>}</td>
                     <td>{genderLabel(r.gender) || <span className="muted">Not recorded</span>}</td>

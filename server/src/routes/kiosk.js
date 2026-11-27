@@ -6,7 +6,8 @@ import { kioskScanLimiter } from '../middleware/rateLimit.js';
 import { publish } from '../events.js';
 import { readPinned } from './messages.js';
 import { ensureStudentsTable } from '../migrate.js';
-import { lockStudent, closeStaleVisits } from '../attendance.js';
+import { lockPerson, closeStaleVisits } from '../attendance.js';
+import { CATEGORIES } from '../people.js';
 import { libraryStatus } from '../libraryHours.js';
 
 // Other routes import this from here.
@@ -22,14 +23,18 @@ const DUPLICATE_WINDOW_MS = 5000;
 // for the screen. An optional KIOSK_KEY can lock these routes to one device.
 router.use(requireKioskKey);
 
-// RFID attendance belongs to a registered student record.
+// RFID attendance belongs to a registered record: a student, a faculty member or
+// a visitor (visitor pass card). A card number is only ever on one record.
 async function findSubject(scanned) {
   await ensureStudentsTable();
-  const cards = await query("SELECT id, student_id FROM students_data WHERE rfid_number = ? AND status='active' LIMIT 1", [
-    scanned.toUpperCase(),
-  ]);
-  if (cards[0]) return { column: 'student_data_id', id: cards[0].id, label: cards[0].student_id };
-
+  const rfid = scanned.toUpperCase();
+  for (const c of Object.values(CATEGORIES)) {
+    const cards = await query(
+      `SELECT id, ${c.idColumn} AS label FROM ${c.records} WHERE rfid_number = ? AND status = 'active' LIMIT 1`,
+      [rfid]
+    );
+    if (cards[0]) return { category: c.key, id: cards[0].id, label: cards[0].label };
+  }
   return null;
 }
 
@@ -51,15 +56,16 @@ router.post('/scan', kioskScanLimiter, async (req, res, next) => {
     const student = await findSubject(scanned);
     if (!student) throw httpError(404, 'Scan failed.');
 
+    const table = CATEGORIES[student.category];
     const result = await withTransaction(async (tx) => {
-      // Taps for the same student are handled one at a time.
-      await lockStudent(tx, student.id);
+      // Taps for the same person are handled one at a time.
+      await lockPerson(tx, student.category, student.id);
       const now = new Date();
-      await closeStaleVisits(tx, student.id, now.getTime());
+      await closeStaleVisits(tx, student.category, student.id, now.getTime());
 
       const [last] = await tx.query(
-        `SELECT id, time_in, time_out FROM attendance
-          WHERE student_data_id = ?
+        `SELECT id, time_in, time_out FROM ${table.attendance}
+          WHERE ${table.fk} = ?
           ORDER BY time_in DESC, id DESC
           LIMIT 1`,
         [student.id]
@@ -75,15 +81,20 @@ router.post('/scan', kioskScanLimiter, async (req, res, next) => {
       }
 
       if (last && !last.time_out) {
-        await tx.query('UPDATE attendance SET time_out = ? WHERE id = ?', [now, last.id]);
+        await tx.query(`UPDATE ${table.attendance} SET time_out = ? WHERE id = ?`, [now, last.id]);
         return { action: 'out', at: now };
       }
-      await tx.query("INSERT INTO attendance (student_data_id, type, time_in) VALUES (?, 'rfid', ?)", [student.id, now]);
+      await tx.query(`INSERT INTO ${table.attendance} (${table.fk}, type, time_in) VALUES (?, 'rfid', ?)`, [student.id, now]);
       return { action: 'in', at: now };
     });
 
     res.set('Cache-Control', 'no-store');
-    const attendance = { studentId: student.label, action: result.action, recordedAt: result.at.toISOString() };
+    const attendance = {
+      studentId: student.label,
+      category: student.category,
+      action: result.action,
+      recordedAt: result.at.toISOString(),
+    };
     if (result.repeat) return res.json({ attendance });
     publish('attendance');
 

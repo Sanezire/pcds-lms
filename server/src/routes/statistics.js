@@ -4,7 +4,8 @@ import { query } from '../db.js';
 import { MANAGER_ROLES, config } from '../config.js';
 import { requireAuth, requireRole, httpError } from '../middleware/auth.js';
 import { GENDERS } from '../validation.js';
-import { VISITS_SQL, visitsSql } from '../visits.js';
+import { visitsSql, visitStartsSql } from '../visits.js';
+import { CATEGORIES, parseCategory } from '../people.js';
 
 const router = Router();
 
@@ -45,6 +46,8 @@ function parsePaging(q) {
 function buildFilters(q) {
   const where = [];
   const params = [];
+  // Students, faculty or visitors only (the visits are read from that table alone).
+  const category = parseCategory(q.category);
 
   const course = typeof q.course === 'string' ? q.course.trim() : '';
   if (course) {
@@ -87,23 +90,31 @@ function buildFilters(q) {
     params.push(maxMinutes);
   }
 
-  return { clause: where.length ? `WHERE ${where.join(' AND ')}` : '', params };
+  return { category, clause: where.length ? `WHERE ${where.join(' AND ')}` : '', params };
 }
 
-const WITH_DURATION = `
+const withDuration = (category) => `
   SELECT v.*, GREATEST(TIMESTAMPDIFF(MINUTE, v.time_in, COALESCE(v.time_out, UTC_TIMESTAMP())), 0) AS duration_minutes
-    FROM (${VISITS_SQL}) v
+    FROM (${visitsSql(null, null, category)}) v
 `;
+
+// The values the Course filter offers: programs (students), departments (faculty)
+// and affiliations (visitors), for the category being viewed.
+const groupOptionsSql = (category) =>
+  (category ? [CATEGORIES[category]] : Object.values(CATEGORIES))
+    .map((c) => `SELECT DISTINCT CAST(${c.groupColumn} AS CHAR(100)) AS course FROM ${c.records} WHERE ${c.groupColumn} <> ''`)
+    .join(' UNION ');
 
 router.get('/attendance', async (req, res, next) => {
   try {
-    const { clause, params } = buildFilters(req.query);
+    const { category, clause, params } = buildFilters(req.query);
+    const WITH_DURATION = withDuration(category);
     const { page: wanted, pageSize } = parsePaging(req.query);
 
     const [counts, courses] = await Promise.all([
       query(`SELECT COUNT(*) AS total FROM (${WITH_DURATION}) r ${clause}`, params),
       query(
-        `SELECT DISTINCT course FROM students_data ORDER BY course`
+        `SELECT course FROM (${groupOptionsSql(category)}) g ORDER BY course`
       ),
     ]);
 
@@ -115,7 +126,7 @@ router.get('/attendance', async (req, res, next) => {
     // page and pageSize are validated whole numbers, so they are safe to place in the SQL.
     const rows = await query(
       `SELECT * FROM (${WITH_DURATION}) r ${clause}
-        ORDER BY time_in DESC, attendance_type, source_id DESC
+        ORDER BY time_in DESC, category, attendance_type, source_id DESC
         LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`,
       params
     );
@@ -124,7 +135,8 @@ router.get('/attendance', async (req, res, next) => {
     res.json({
       serverTime: new Date().toISOString(),
       records: rows.map((r) => ({
-        key: `${r.attendance_type}-${r.source_id}`,
+        key: `${r.category}-${r.attendance_type}-${r.source_id}`,
+        category: r.category,
         type: r.attendance_type,
         name: r.student_name,
         studentId: r.student_id,
@@ -155,20 +167,20 @@ const OFFSET_MIN = Math.trunc(config.attendance.utcOffsetMinutes);
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DAILY_BARS_UP_TO_DAYS = 62; // longer periods are shown one bar per month
 
-// One row per student per school day. The offset is a number from the server
-// configuration, never user input.
-// Pass the first and last day when only those days are needed (much faster).
-const visitDays = (from = null, to = null) => `
-  SELECT student_id, DATE(DATE_ADD(time_in, INTERVAL ${OFFSET_MIN} MINUTE)) AS d
-    FROM (${visitsSql(from, to)}) v
-   GROUP BY student_id, d
+// One row per person per school day (a student, faculty member or visitor each
+// counts once a day). The offset is a number from the server configuration, never
+// user input. Pass the first and last day when only those days are needed (much
+// faster), and a category for one kind of visitor only.
+const visitDays = (from = null, to = null, category = null) => `
+  SELECT category, student_id, DATE(DATE_ADD(time_in, INTERVAL ${OFFSET_MIN} MINUTE)) AS d
+    FROM (${visitsSql(from, to, category)}) v
+   GROUP BY category, student_id, d
 `;
-const VISIT_DAYS_SQL = visitDays();
 
 // Years and first day that have any visit. Read straight from the table (no
 // pairing of taps needed), so these stay quick however much data there is.
 const LOCAL_START = `DATE(DATE_ADD(time_in, INTERVAL ${OFFSET_MIN} MINUTE))`;
-const VISIT_STARTS = `FROM attendance`;
+const visitStarts = (category = null) => `FROM (${visitStartsSql(category)}) s`;
 
 const toDate = (s) => new Date(`${s}T00:00:00Z`);
 const fmt = (d) => d.toISOString().slice(0, 10);
@@ -218,16 +230,17 @@ function resolveRange(q, today) {
 export async function peakData(q) {
   const today = fmt(new Date(Date.now() + OFFSET_MIN * 60 * 1000));
   const { from, to } = resolveRange(q, today);
+  const category = parseCategory(q.category);
   const { openHour, closeHour, closedWeekdays } = config.library;
 
   const rows = await query(
     `SELECT HOUR(arrived) AS h, WEEKDAY(arrived) AS wd, DATE_FORMAT(arrived, '%Y-%m') AS m, COUNT(*) AS c
        FROM (
-         SELECT student_id, d, MIN(DATE_ADD(time_in, INTERVAL ${OFFSET_MIN} MINUTE)) AS arrived
-           FROM (SELECT student_id, time_in, DATE(DATE_ADD(time_in, INTERVAL ${OFFSET_MIN} MINUTE)) AS d
-                   FROM (${visitsSql(from, to)}) v) x
+         SELECT category, student_id, d, MIN(DATE_ADD(time_in, INTERVAL ${OFFSET_MIN} MINUTE)) AS arrived
+           FROM (SELECT category, student_id, time_in, DATE(DATE_ADD(time_in, INTERVAL ${OFFSET_MIN} MINUTE)) AS d
+                   FROM (${visitsSql(from, to, category)}) v) x
           WHERE d BETWEEN ? AND ?
-          GROUP BY student_id, d
+          GROUP BY category, student_id, d
        ) y
       GROUP BY h, wd, m`,
     [from, to]
@@ -269,6 +282,7 @@ export async function peakData(q) {
     today,
     from,
     to,
+    category,
     total,
     counted: total - offHours,
     offHours,
@@ -299,24 +313,31 @@ router.get('/peak', async (req, res, next) => {
 export async function visitsData(q) {
   const today = fmt(new Date(Date.now() + OFFSET_MIN * 60 * 1000));
   const { from, to } = resolveRange(q, today);
+  const category = parseCategory(q.category);
 
   const monthStart = `${today.slice(0, 7)}-01`;
   const weekStart = addDays(today, -((toDate(today).getUTCDay() + 6) % 7)); // Monday
 
   const span = daysBetween(from, to) + 1;
-  const [rows, sums] = await Promise.all([
+  const [rows, sums, split] = await Promise.all([
     span <= DAILY_BARS_UP_TO_DAYS
-      ? query(`SELECT DATE_FORMAT(d, '%Y-%m-%d') AS day, COUNT(*) AS visits FROM (${visitDays(from, to)}) x WHERE d BETWEEN ? AND ? GROUP BY d ORDER BY d`, [from, to])
-      : query(`SELECT DATE_FORMAT(d, '%Y-%m') AS month, COUNT(*) AS visits FROM (${visitDays(from, to)}) x WHERE d BETWEEN ? AND ? GROUP BY month ORDER BY month`, [from, to]),
+      ? query(`SELECT DATE_FORMAT(d, '%Y-%m-%d') AS day, COUNT(*) AS visits FROM (${visitDays(from, to, category)}) x WHERE d BETWEEN ? AND ? GROUP BY d ORDER BY d`, [from, to])
+      : query(`SELECT DATE_FORMAT(d, '%Y-%m') AS month, COUNT(*) AS visits FROM (${visitDays(from, to, category)}) x WHERE d BETWEEN ? AND ? GROUP BY month ORDER BY month`, [from, to]),
     query(
       `SELECT COUNT(*) AS total,
               COALESCE(SUM(d >= ?), 0) AS this_month,
               COALESCE(SUM(d >= ?), 0) AS this_week,
               COALESCE(SUM(d = ?), 0) AS today
-         FROM (${VISIT_DAYS_SQL}) x`,
+         FROM (${visitDays(null, null, category)}) x`,
       [monthStart, weekStart, today]
     ),
+    // Visits in the period for each category, so they can be compared side by side.
+    query(
+      `SELECT category, COUNT(*) AS visits FROM (${visitDays(from, to, category)}) x WHERE d BETWEEN ? AND ? GROUP BY category`,
+      [from, to]
+    ),
   ]);
+  const perCategory = new Map(split.map((r) => [r.category, Number(r.visits)]));
 
   const perDay = new Map(rows.map((r) => [r.day, Number(r.visits)]));
   const perMonth = new Map(rows.map((r) => [r.month, Number(r.visits)]));
@@ -341,8 +362,10 @@ export async function visitsData(q) {
     today,
     from,
     to,
+    category,
     granularity,
     bars,
+    byCategory: (category ? [category] : Object.keys(CATEGORIES)).map((key) => ({ category: key, visits: perCategory.get(key) || 0 })),
     periodTotal: bars.reduce((n, b) => n + b.visits, 0),
     summary: {
       total: Number(sum.total),
@@ -365,7 +388,7 @@ router.get('/visits', async (req, res, next) => {
 
 // ---- Library visit trends ----
 // Daily, monthly and yearly visit counts, a comparison between years, and a
-// custom date range. Every number comes from VISIT_DAYS_SQL, so a student still
+// custom date range. Every number comes from visitDays(), so a person still
 // counts once per day.
 
 const MAX_COMPARE_YEARS = 4;
@@ -378,10 +401,10 @@ const parseYear = (value, label = 'Year') => {
 
 const monthKeys = (year) => Array.from({ length: 12 }, (_, i) => `${year}-${String(i + 1).padStart(2, '0')}`);
 
-async function countByMonth(fromDay, toDay) {
+async function countByMonth(fromDay, toDay, category) {
   const rows = await query(
     `SELECT DATE_FORMAT(d, '%Y-%m') AS k, COUNT(*) AS visits
-       FROM (${visitDays(fromDay, toDay)}) x
+       FROM (${visitDays(fromDay, toDay, category)}) x
       WHERE d BETWEEN ? AND ?
       GROUP BY k`,
     [fromDay, toDay]
@@ -395,12 +418,13 @@ export async function trendsData(q) {
   const thisMonth = today.slice(0, 7);
   const report = ['daily', 'monthly', 'annual', 'compare', 'custom'].includes(q.report) ? q.report : null;
   if (!report) throw httpError(400, 'Invalid report.');
+  const category = parseCategory(q.category);
 
   // Years that have visits, so the pickers only offer years worth choosing.
-  const yearRows = await query(`SELECT DISTINCT YEAR(${LOCAL_START}) AS y ${VISIT_STARTS} ORDER BY y`);
+  const yearRows = await query(`SELECT DISTINCT YEAR(${LOCAL_START}) AS y ${visitStarts()} ORDER BY y`);
   const years = [...new Set([...yearRows.map((r) => Number(r.y)), thisYear])].sort((a, b) => a - b);
 
-  const out = { report, today, years };
+  const out = { report, today, years, category };
 
   if (report === 'daily') {
     const month = typeof q.month === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(q.month) ? q.month : thisMonth;
@@ -408,7 +432,7 @@ export async function trendsData(q) {
     const last = fmt(new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 0)));
     const rows = await query(
       `SELECT DATE_FORMAT(d, '%Y-%m-%d') AS day, COUNT(*) AS visits
-         FROM (${visitDays(first, last)}) x WHERE d BETWEEN ? AND ? GROUP BY d`,
+         FROM (${visitDays(first, last, category)}) x WHERE d BETWEEN ? AND ? GROUP BY d`,
       [first, last]
     );
     const perDay = new Map(rows.map((r) => [r.day, Number(r.visits)]));
@@ -420,13 +444,13 @@ export async function trendsData(q) {
     });
   } else if (report === 'monthly') {
     const year = q.year ? parseYear(q.year) : thisYear;
-    const counts = await countByMonth(`${year}-01-01`, `${year}-12-31`);
+    const counts = await countByMonth(`${year}-01-01`, `${year}-12-31`, category);
     out.granularity = 'month';
     out.label = String(year);
     out.buckets = monthKeys(year).map((key) => ({ key, visits: counts.get(key) || 0, future: key > thisMonth }));
   } else if (report === 'annual') {
     const rows = await query(
-      `SELECT YEAR(d) AS y, COUNT(*) AS visits FROM (${VISIT_DAYS_SQL}) x GROUP BY y`
+      `SELECT YEAR(d) AS y, COUNT(*) AS visits FROM (${visitDays(null, null, category)}) x GROUP BY y`
     );
     const perYear = new Map(rows.map((r) => [Number(r.y), Number(r.visits)]));
     const firstYear = Math.min(years[0], thisYear);
@@ -441,7 +465,7 @@ export async function trendsData(q) {
       .sort((a, b) => a - b);
     if (picked.length < 2) throw httpError(400, 'Choose at least two years to compare.');
     if (picked.length > MAX_COMPARE_YEARS) throw httpError(400, `Compare up to ${MAX_COMPARE_YEARS} years at a time.`);
-    const counts = await countByMonth(`${picked[0]}-01-01`, `${picked[picked.length - 1]}-12-31`);
+    const counts = await countByMonth(`${picked[0]}-01-01`, `${picked[picked.length - 1]}-12-31`, category);
     out.granularity = 'month';
     out.label = picked.join(' vs ');
     out.series = picked.map((year) => ({
@@ -456,7 +480,7 @@ export async function trendsData(q) {
     if (span <= DAILY_BARS_UP_TO_DAYS) {
       const rows = await query(
         `SELECT DATE_FORMAT(d, '%Y-%m-%d') AS day, COUNT(*) AS visits
-           FROM (${visitDays(from, to)}) x WHERE d BETWEEN ? AND ? GROUP BY d`,
+           FROM (${visitDays(from, to, category)}) x WHERE d BETWEEN ? AND ? GROUP BY d`,
         [from, to]
       );
       const perDay = new Map(rows.map((r) => [r.day, Number(r.visits)]));
@@ -466,7 +490,7 @@ export async function trendsData(q) {
         return { key, visits: perDay.get(key) || 0, future: false };
       });
     } else {
-      const counts = await countByMonth(from, to);
+      const counts = await countByMonth(from, to, category);
       out.granularity = 'month';
       const keys = [];
       for (let k = from.slice(0, 7); k <= to.slice(0, 7); ) {
@@ -497,12 +521,13 @@ router.get('/trends', async (req, res, next) => {
 // ---- Visits by academic program and year level ----
 // Every visit is one student on one school day (same rule as everywhere else).
 // The program and year level come from the student's record in students_data.
+// Faculty and visitors have no program or year level, so this chart is students only.
 
 async function resolveProgramRange(q, today) {
   const year = Number(today.slice(0, 4));
   switch (q.range ?? 'all') {
     case 'all': {
-      const rows = await query(`SELECT DATE_FORMAT(MIN(${LOCAL_START}), '%Y-%m-%d') AS first ${VISIT_STARTS}`);
+      const rows = await query(`SELECT DATE_FORMAT(MIN(${LOCAL_START}), '%Y-%m-%d') AS first ${visitStarts('student')}`);
       return { from: rows[0]?.first || today, to: today };
     }
     case 'lastYear':
@@ -527,7 +552,7 @@ const programVisits = (from, to) => `
              DATE(DATE_ADD(time_in, INTERVAL ${OFFSET_MIN} MINUTE)) AS d,
              MAX(course) AS course,
              MAX(year_level) AS year_level
-        FROM (${visitsSql(from, to)}) v
+        FROM (${visitsSql(from, to, 'student')}) v
        GROUP BY student_id, d
     ) x
    WHERE x.d BETWEEN ? AND ?

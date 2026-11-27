@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, cachedAnswer } from '../api.js';
 import { useLiveReload } from '../live.js';
+import CategoryFilter, { useWho } from './CategoryFilter.jsx';
 import ExportMenu from './ExportMenu.jsx';
+import { categoryOf } from '../categories.js';
 
 const PERIODS = [
   { value: 'last7', label: 'Last 7 days' },
@@ -80,6 +82,16 @@ function VisitChart({ bars, granularity }) {
   );
 }
 
+// Share of the period's visits; very small or very large shares are not rounded
+// to a misleading 0% or 100%.
+function share(part, total) {
+  if (!total) return '–';
+  const pct = (part / total) * 100;
+  if (part > 0 && pct < 1) return '<1%';
+  if (part < total && pct > 99) return '>99%';
+  return `${Math.round(pct)}%`;
+}
+
 export default function Analytics() {
   const [period, setPeriod] = useState('last30');
   const [from, setFrom] = useState('');
@@ -91,6 +103,7 @@ export default function Analytics() {
   const latestRequest = useRef(0);
   const silentRef = useRef(false);
 
+  const [who] = useWho();
   const customReady = period !== 'custom' || (from && to);
   const customError = period === 'custom' && from && to && from > to ? 'The start date cannot be after the end date.' : '';
 
@@ -104,6 +117,7 @@ export default function Analytics() {
       qs.set('from', from);
       qs.set('to', to);
     }
+    if (who) qs.set('category', who);
     const path = `/statistics/visits?${qs}`;
     // Show the last answer for these filters at once; a fresh one replaces it quietly.
     const kept = cachedAnswer(path);
@@ -124,7 +138,7 @@ export default function Analytics() {
       .finally(() => {
         if (requestId === latestRequest.current) setLoading(false);
       });
-  }, [period, from, to, customReady, customError, refreshKey]);
+  }, [period, from, to, who, customReady, customError, refreshKey]);
 
   // New taps and manual entries update the graph without a page refresh.
   useLiveReload(['attendance'], () => {
@@ -151,7 +165,7 @@ export default function Analytics() {
       ]
     : [];
   const hasVisits = data && data.periodTotal > 0;
-  const exportFilters = data && customReady && !customError ? { range: period, ...(period === 'custom' ? { from, to } : {}) } : null;
+  const exportFilters = data && customReady && !customError ? { range: period, ...(period === 'custom' ? { from, to } : {}), ...(who ? { category: who } : {}) } : null;
 
   return (
     <section className="panel analytics" aria-labelledby="visits-h" aria-busy={loading}>
@@ -159,14 +173,15 @@ export default function Analytics() {
         <div>
           <h2 id="visits-h">Library Visit Summary</h2>
           <p className="muted">
-            Students who visited the library in the selected period. A student who times in and out several times
-            in one day counts as one visit.
+            Students, faculty and visitors who came to the library in the selected period. A person who times in and
+            out several times in one day counts as one visit.
           </p>
         </div>
         <ExportMenu chart="summary" filters={exportFilters} />
       </div>
 
       <div className="analytics-controls">
+        <CategoryFilter />
         <div className="filter">
           <label htmlFor="a-period">Period</label>
           <select id="a-period" className="field-select" value={period} onChange={onPeriod}>
@@ -233,6 +248,30 @@ export default function Analytics() {
               </tbody>
             </table>
           </div>
+
+          {data.byCategory && data.byCategory.length > 1 && (
+            <div className="table-scroll">
+              <table className="stats-table summary-table">
+                <caption className="sr-only">Visits in the selected period by category</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Category (selected period)</th>
+                    <th scope="col" className="num">Visits</th>
+                    <th scope="col" className="num">Share</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.byCategory.map((b) => (
+                    <tr key={b.category}>
+                      <td>{categoryOf(b.category).plural}</td>
+                      <td className="num strong">{number.format(b.visits)}</td>
+                      <td className="num">{share(b.visits, data.periodTotal)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </>
       )}
     </section>

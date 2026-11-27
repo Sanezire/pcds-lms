@@ -1,4 +1,5 @@
 import { config } from './config.js';
+import { CATEGORIES } from './people.js';
 
 // Shared rules for attendance visits (one row per visit: time_in, time_out).
 
@@ -19,27 +20,30 @@ export function closingTimeSql(col) {
   return `GREATEST(${col}, DATE_ADD(DATE(DATE_ADD(${col}, INTERVAL ${off} MINUTE)), INTERVAL ${closeMin - off} MINUTE))`;
 }
 
-// Lock the student's record for the rest of the transaction, so two taps or
-// submissions for the same student are handled one after the other.
-export async function lockStudent(tx, studentDataId) {
-  await tx.query('SELECT id FROM students_data WHERE id = ? FOR UPDATE', [studentDataId]);
+// Lock the person's record for the rest of the transaction, so two taps or
+// submissions for the same student, faculty member or visitor are handled one
+// after the other.
+export async function lockPerson(tx, category, personId) {
+  await tx.query(`SELECT id FROM ${CATEGORIES[category].records} WHERE id = ? FOR UPDATE`, [personId]);
 }
 
-// A visit left open on an earlier day (the student never timed out) is closed at
+// A visit left open on an earlier day (the person never timed out) is closed at
 // that day's closing time, so it cannot block today's Time In.
-export async function closeStaleVisits(tx, studentDataId, nowMs = Date.now()) {
+export async function closeStaleVisits(tx, category, personId, nowMs = Date.now()) {
+  const c = CATEGORIES[category];
   await tx.query(
-    `UPDATE attendance SET time_out = ${closingTimeSql('time_in')}
-      WHERE student_data_id = ? AND time_out IS NULL AND time_in < ?`,
-    [studentDataId, startOfLocalDay(nowMs)]
+    `UPDATE ${c.attendance} SET time_out = ${closingTimeSql('time_in')}
+      WHERE ${c.fk} = ? AND time_out IS NULL AND time_in < ?`,
+    [personId, startOfLocalDay(nowMs)]
   );
 }
 
-// The student's visit that is still open (at most one), or undefined.
-export async function findOpenVisit(tx, studentDataId) {
+// The person's visit that is still open (at most one), or undefined.
+export async function findOpenVisit(tx, category, personId) {
+  const c = CATEGORIES[category];
   const rows = await tx.query(
-    'SELECT id, type, time_in FROM attendance WHERE student_data_id = ? AND time_out IS NULL ORDER BY time_in DESC, id DESC LIMIT 1',
-    [studentDataId]
+    `SELECT id, type, time_in FROM ${c.attendance} WHERE ${c.fk} = ? AND time_out IS NULL ORDER BY time_in DESC, id DESC LIMIT 1`,
+    [personId]
   );
   return rows[0];
 }

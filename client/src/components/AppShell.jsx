@@ -25,7 +25,7 @@ import {
 const SIDEBAR_ITEMS = [
   { to: '/dashboard', label: 'Dashboard', Icon: DashboardIcon },
   { to: '/statistics', label: 'Statistics', Icon: ChartIcon },
-  { to: '/students', label: 'Students', Icon: StudentsIcon },
+  { to: '/students', label: 'Records', Icon: StudentsIcon },
   { to: '/accounts', label: 'Accounts', Icon: AccountsIcon },
   { to: '/audit-logs', label: 'Audit Logs', Icon: AuditIcon },
   { to: '/settings', label: 'Settings', Icon: SettingsIcon },
@@ -196,7 +196,7 @@ export default function AppShell() {
         <nav aria-label="Main">
           <NavLink to="/dashboard">Dashboard</NavLink>
           {canManage && <NavLink to="/statistics">Statistics</NavLink>}
-          {canManage && <NavLink to="/students">Students</NavLink>}
+          {canManage && <NavLink to="/students">Records</NavLink>}
           {canManage && (
             <a href="/kiosk" target="_blank" rel="noopener noreferrer" className="nav-external">
               Kiosk

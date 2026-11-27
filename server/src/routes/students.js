@@ -8,6 +8,7 @@ import { validateStudentRecord } from '../validation.js';
 import { parseCsv } from '../csv.js';
 import { ensureStudentsTable } from './kiosk.js';
 import { MAX_YEAR_LEVEL, registerOrPromote, yearText } from '../studentPromotion.js';
+import { findOwner, ownerText, allRfidNumbers } from '../people.js';
 
 const router = Router();
 
@@ -48,6 +49,17 @@ const toStudent = (r) => ({
   yearLevel: r.year_level,
   status: r.status,
 });
+
+// A card number or student ID already held by a faculty member or visitor is
+// refused (within students_data the unique keys already guard it).
+async function checkOtherOwners(values, studentRecordId = null) {
+  const fields = {};
+  const card = await findOwner('rfid', values.rfidNumber, studentRecordId ? { category: 'student', id: studentRecordId } : null);
+  if (card && card.category !== 'student') fields.rfidNumber = `This RFID number is already assigned to ${ownerText(card)}.`;
+  const holder = await findOwner('id', values.studentId, studentRecordId ? { category: 'student', id: studentRecordId } : null);
+  if (holder && holder.category !== 'student') fields.studentId = `This ID is already used by ${ownerText(holder)}.`;
+  if (Object.keys(fields).length) throw httpError(409, 'That RFID number or ID is already registered.', fields);
+}
 
 // Says which field a duplicate-key error is about.
 function duplicateFields(err) {
@@ -106,6 +118,7 @@ router.post('/', async (req, res, next) => {
     if (Object.keys(errors).length) throw httpError(400, 'Check the highlighted fields and try again.', errors);
 
     await ensureStudentsTable();
+    await checkOtherOwners(values);
     const outcome = await withTransaction((tx) => registerOrPromote(tx, values));
 
     if (outcome.action === 'failed') {
@@ -150,6 +163,7 @@ router.patch('/:id', async (req, res, next) => {
     await ensureStudentsTable();
     const before = await query('SELECT student_id, full_name FROM students_data WHERE id = ?', [id]);
     if (!before[0]) throw httpError(404, 'Student not found.');
+    await checkOtherOwners(values, id);
 
     try {
       await query(
@@ -234,7 +248,8 @@ router.post('/import', async (req, res, next) => {
       'SELECT rfid_number, student_id, full_name, course, gender, year_level, status FROM students_data'
     );
     const existing = new Map(existingRows.map((r) => [r.student_id, r]));
-    const takenRfid = new Set(existingRows.filter((r) => r.rfid_number).map((r) => r.rfid_number.toUpperCase()));
+    // Cards held by students, faculty and visitors are all taken.
+    const takenRfid = await allRfidNumbers();
 
     const queue = [];
     const skippedRows = [];

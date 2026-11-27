@@ -9,6 +9,8 @@ import { formatMinutes } from '../durations.js';
 import { confirmDelete } from '../confirm.js';
 import { showErrorToast, showSuccessToast } from '../toast.js';
 import { yearLabel } from '../yearLevels.js';
+import { CATEGORIES, CATEGORY_FILTERS, CATEGORY_KEYS, categoryOf } from '../categories.js';
+import CategoryBadge from './CategoryBadge.jsx';
 
 const GENDERS = [
   { value: 'male', label: 'Male' },
@@ -24,9 +26,12 @@ const dayLong = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'lo
 const genderLabel = (v) => GENDERS.find((g) => g.value === v)?.label || v;
 
 function NewEntryForm({ record, onSaved, onClose }) {
-  // Only students in the student records can be recorded; their details come
-  // from the record and cannot be typed in.
+  // Only people in the records (students, faculty or visitors) can be recorded;
+  // their details come from the record and cannot be typed in. An entry that is
+  // being edited stays in its own category.
+  const [category, setCategory] = useState(record?.category || 'student');
   const [student, setStudent] = useState(record || null);
+  const words = categoryOf(category);
   const [error, setError] = useState('');
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -40,14 +45,14 @@ function NewEntryForm({ record, onSaved, onClose }) {
   async function onSubmit(e) {
     e.preventDefault();
     setFormError('');
-    if (!student) return setError('Choose a student from the search results.');
-    if (!record && student.inactive) return setError('This student is inactive and cannot be timed in.');
+    if (!student) return setError(`Choose a ${words.person} from the search results.`);
+    if (!record && student.inactive) return setError(`This ${words.person} is inactive and cannot be timed in.`);
 
     setSubmitting(true);
     try {
-      const body = { studentId: student.studentId };
+      const body = { category, studentId: student.studentId };
       const data = record
-        ? await api(`/manual-attendance/${record.id}`, { method: 'PATCH', body })
+        ? await api(`/manual-attendance/${record.category}/${record.id}`, { method: 'PATCH', body })
         : await api('/manual-attendance', { method: 'POST', body });
       onSaved(data.record);
     } catch (err) {
@@ -59,26 +64,54 @@ function NewEntryForm({ record, onSaved, onClose }) {
   const show = (v) => v ?? '';
   return (
     <form onSubmit={onSubmit} noValidate>
+      {!record && (
+        <div className="entry-status-filter entry-category-pick" role="group" aria-label="Who is this for">
+          <span className="entry-filter-label" aria-hidden="true">
+            Who
+          </span>
+          <div className="seg">
+            {CATEGORY_KEYS.map((key) => (
+              <button
+                key={key}
+                type="button"
+                className={`seg-btn${category === key ? ' is-active' : ''}`}
+                aria-pressed={category === key}
+                onClick={() => {
+                  if (key === category) return;
+                  setCategory(key);
+                  setStudent(null);
+                  setError('');
+                  setFormError('');
+                }}
+              >
+                {CATEGORIES[key].label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <p className="modal-note">
         {record
-          ? 'Search for a different student to move this entry to them. The recorded times stay the same.'
-          : 'Search for the student in the student records. Time In is recorded when you submit.'}
+          ? `Search for a different ${words.person} to move this entry to them. The recorded times stay the same.`
+          : `Search for the ${words.person} in the ${words.person === 'faculty member' ? 'faculty' : words.person} records. Time In is recorded when you submit.`}
       </p>
       {formError && (
         <div className="alert alert-error" role="alert">
           {formError}
         </div>
       )}
-      <StudentSearch onPick={pick} />
+      <StudentSearch key={category} category={category} onPick={pick} />
       {error && (
         <p className="error-text" role="alert">
           {error}
         </p>
       )}
-      <Field label="Name" name="name" readOnly tabIndex={-1} placeholder="Choose a student above" value={show(student?.name)} />
-      <Field label="Student ID" name="studentId" readOnly tabIndex={-1} value={show(student?.studentId)} />
-      <Field label="Course" name="course" readOnly tabIndex={-1} value={show(student?.course)} />
-      <Field label="Year level" name="yearLevel" readOnly tabIndex={-1} value={student?.yearLevel ? yearLabel(student.yearLevel) : ''} />
+      <Field label="Name" name="name" readOnly tabIndex={-1} placeholder={`Choose a ${words.person} above`} value={show(student?.name)} />
+      <Field label={words.idLabel} name="studentId" readOnly tabIndex={-1} value={show(student?.studentId)} />
+      <Field label={words.groupLabel} name="course" readOnly tabIndex={-1} value={show(student?.course)} />
+      {category === 'student' && (
+        <Field label="Year level" name="yearLevel" readOnly tabIndex={-1} value={student?.yearLevel ? yearLabel(student.yearLevel) : ''} />
+      )}
       <Field label="Gender" name="gender" readOnly tabIndex={-1} value={student ? genderLabel(student.gender) : ''} />
       <div className="modal-actions">
         <button type="button" className="btn btn-quiet btn-lg" onClick={onClose}>
@@ -92,8 +125,9 @@ function NewEntryForm({ record, onSaved, onClose }) {
   );
 }
 
-// Looks students up in the student records. Choosing one fills in the form.
-function StudentSearch({ onPick }) {
+// Looks people up in the records of one category. Choosing one fills in the form.
+function StudentSearch({ category = 'student', onPick }) {
+  const words = categoryOf(category);
   const inputId = useId();
   const [term, setTerm] = useState('');
   const [results, setResults] = useState(null); // null = not searched yet
@@ -115,7 +149,7 @@ function StudentSearch({ onPick }) {
     // Wait for a pause in typing so each keystroke does not hit the server.
     const timer = setTimeout(async () => {
       try {
-        const data = await api(`/manual-attendance/students?q=${encodeURIComponent(q)}`);
+        const data = await api(`/manual-attendance/students?q=${encodeURIComponent(q)}&category=${category}`);
         if (ticket !== latest.current) return; // an older search finishing late
         setResults(data.students);
         setFailed(false);
@@ -128,7 +162,7 @@ function StudentSearch({ onPick }) {
       }
     }, 250);
     return () => clearTimeout(timer);
-  }, [term]);
+  }, [term, category]);
 
   function pick(student) {
     onPick(student);
@@ -137,13 +171,13 @@ function StudentSearch({ onPick }) {
 
   return (
     <div className="field student-search">
-      <label htmlFor={inputId}>Find a student</label>
+      <label htmlFor={inputId}>Find a {words.person}</label>
       <div className="input-wrap">
         <input
           id={inputId}
           type="search"
           autoComplete="off"
-          placeholder="Search by name or student ID"
+          placeholder={`Search by name or ${words.idLabel.toLowerCase()}`}
           value={term}
           onChange={(e) => setTerm(e.target.value)}
         />
@@ -152,7 +186,10 @@ function StudentSearch({ onPick }) {
         {searching && <span className="muted">Searching…</span>}
         {!searching && failed && <span className="error-text">Search is unavailable. Try again in a moment.</span>}
         {!searching && !failed && results && results.length === 0 && (
-          <span className="muted">No student found. Only students in the student records can be recorded.</span>
+          <span className="muted">
+            No {words.person} found. Only {words.plural.toLowerCase()} in the records can be recorded
+            {category === 'student' ? '.' : `; add them on the Records screen first.`}
+          </span>
         )}
       </div>
       {!searching && results && results.length > 0 && (
@@ -163,7 +200,7 @@ function StudentSearch({ onPick }) {
                 <span className="student-result-main">
                   <span className="record-name">{s.name}</span>
                   <span className="record-sub">
-                    {s.studentId} · {s.course} · {yearLabel(s.yearLevel)}
+                    {[s.studentId, s.course, s.yearLevel ? yearLabel(s.yearLevel) : ''].filter(Boolean).join(' · ')}
                   </span>
                 </span>
                 {s.inactive ? (
@@ -189,7 +226,7 @@ function RecordDetails({ record, onTimedOut, onClose }) {
     setBusy(true);
     setError('');
     try {
-      const data = await api(`/manual-attendance/${record.id}/time-out`, { method: 'POST' });
+      const data = await api(`/manual-attendance/${record.category}/${record.id}/time-out`, { method: 'POST' });
       onTimedOut(data.record);
     } catch (err) {
       setError(err.message);
@@ -210,17 +247,23 @@ function RecordDetails({ record, onTimedOut, onClose }) {
           <dd>{record.name}</dd>
         </div>
         <div>
-          <dt>Student ID</dt>
+          <dt>Category</dt>
+          <dd>{categoryOf(record.category).label}</dd>
+        </div>
+        <div>
+          <dt>{categoryOf(record.category).idLabel}</dt>
           <dd>{record.studentId}</dd>
         </div>
         <div>
-          <dt>Course</dt>
-          <dd>{record.course}</dd>
+          <dt>{categoryOf(record.category).groupLabel}</dt>
+          <dd>{record.course || 'Not recorded'}</dd>
         </div>
-        <div>
-          <dt>Year level</dt>
-          <dd>{record.yearLevel ? yearLabel(record.yearLevel) : 'Not recorded'}</dd>
-        </div>
+        {record.category === 'student' && (
+          <div>
+            <dt>Year level</dt>
+            <dd>{record.yearLevel ? yearLabel(record.yearLevel) : 'Not recorded'}</dd>
+          </div>
+        )}
         <div>
           <dt>Gender</dt>
           <dd>{genderLabel(record.gender)}</dd>
@@ -372,8 +415,8 @@ export function EntryRow({ record: r, busy, onOpen, onEdit, onDelete }) {
           {r.name}
         </button>
         <span className="entry-sub">
-          {r.studentId} · {r.course}
-          {r.yearLevel ? ` · ${yearLabel(r.yearLevel)}` : ''}
+          <CategoryBadge category={r.category} />
+          {[r.studentId, r.course, r.yearLevel ? yearLabel(r.yearLevel) : ''].filter(Boolean).join(' · ')}
         </span>
       </div>
       <Cell className="cell-in" label="In" value={formatClock(r.timeIn)} />
@@ -404,11 +447,11 @@ export function EntryGroups({ groups, dayCounts, today, busyId, onOpen, onEdit, 
         <ul className="entry-list">
           {g.records.map((r) => (
             <EntryRow
-              key={r.id}
+              key={r.key}
               record={r}
-              busy={busyId === r.id}
-              onOpen={() => onOpen(r.id)}
-              onEdit={() => onEdit(r.id)}
+              busy={busyId === r.key}
+              onOpen={() => onOpen(r.key)}
+              onEdit={() => onEdit(r.key)}
               onDelete={() => onDelete(r)}
             />
           ))}
@@ -428,6 +471,7 @@ export default function ManualAttendance({ inTab = false }) {
   const [search, setSearch] = useState('');
   const [term, setTerm] = useState('');
   const [status, setStatus] = useState('all');
+  const [category, setCategory] = useState('');
   const [date, setDate] = useState('');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
@@ -453,6 +497,7 @@ export default function ManualAttendance({ inTab = false }) {
     const qs = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
     if (term) qs.set('search', term);
     if (status !== 'all') qs.set('status', status);
+    if (category) qs.set('category', category);
     if (date) qs.set('date', date);
     api(`/manual-attendance?${qs}`)
       .then((r) => {
@@ -464,7 +509,7 @@ export default function ManualAttendance({ inTab = false }) {
       .catch((err) => {
         if (id === latest.current && !silent) setLoadError(err.message);
       });
-  }, [term, status, date, page, pageSize, refreshKey]);
+  }, [term, status, category, date, page, pageSize, refreshKey]);
 
   const reload = useCallback(() => setRefreshKey((k) => k + 1), []);
   useLiveReload(['attendance'], () => {
@@ -473,10 +518,10 @@ export default function ManualAttendance({ inTab = false }) {
   });
 
   const records = data?.records;
-  const selected = modal?.type === 'record' ? records?.find((r) => r.id === modal.id) : null;
-  const editing = modal?.type === 'edit' ? records?.find((r) => r.id === modal.id) : null;
+  const selected = modal?.type === 'record' ? records?.find((r) => r.key === modal.id) : null;
+  const editing = modal?.type === 'edit' ? records?.find((r) => r.key === modal.id) : null;
   const close = () => setModal(null);
-  const filtering = Boolean(term || status !== 'all' || date);
+  const filtering = Boolean(term || status !== 'all' || category || date);
 
   const saved = (message) => (record) => {
     close();
@@ -490,10 +535,10 @@ export default function ManualAttendance({ inTab = false }) {
       text: `The attendance record for ${r.name} (${r.studentId}) will be permanently removed.`,
     });
     if (!ok) return;
-    setBusyId(r.id);
+    setBusyId(r.key);
     try {
-      await api(`/manual-attendance/${r.id}`, { method: 'DELETE' });
-      if (modal?.id === r.id) close();
+      await api(`/manual-attendance/${r.category}/${r.id}`, { method: 'DELETE' });
+      if (modal?.id === r.key) close();
       reload();
       showSuccessToast('Record deleted', r.name);
     } catch (err) {
@@ -508,6 +553,7 @@ export default function ManualAttendance({ inTab = false }) {
     setSearch('');
     setTerm('');
     setStatus('all');
+    setCategory('');
     setDate('');
     setPage(1);
   }
@@ -548,11 +594,11 @@ export default function ManualAttendance({ inTab = false }) {
               Manual Attendance
             </h2>
           )}
-          <p className="muted">For students without an RFID card.</p>
+          <p className="muted">For students, faculty and visitors without an RFID card.</p>
         </div>
         <button type="button" className="btn btn-primary btn-lg" onClick={openNewEntry}>
           <img className="btn-icon" src="/images/add_student_icon.png" alt="" />
-          Add student
+          Add entry
         </button>
       </div>
 
@@ -565,7 +611,7 @@ export default function ManualAttendance({ inTab = false }) {
                 id={searchId}
                 type="search"
                 autoComplete="off"
-                placeholder="Name or student ID"
+                placeholder="Name or ID"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
@@ -585,6 +631,27 @@ export default function ManualAttendance({ inTab = false }) {
                   onClick={() => chooseStatus(s.value)}
                 >
                   {s.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="entry-status-filter" role="group" aria-label="Show who">
+            <span className="entry-filter-label" aria-hidden="true">
+              Who
+            </span>
+            <div className="seg">
+              {CATEGORY_FILTERS.map((c) => (
+                <button
+                  key={c.value || 'all'}
+                  type="button"
+                  className={`seg-btn${category === c.value ? ' is-active' : ''}`}
+                  aria-pressed={category === c.value}
+                  onClick={() => {
+                    setCategory(c.value);
+                    setPage(1);
+                  }}
+                >
+                  {c.label}
                 </button>
               ))}
             </div>
@@ -611,7 +678,7 @@ export default function ManualAttendance({ inTab = false }) {
           )}
         </div>
         <div className="entry-head" aria-hidden="true">
-          <span>Student</span>
+          <span>Name</span>
           <span>In</span>
           <span>Out</span>
           <span>Stay</span>
@@ -630,7 +697,7 @@ export default function ManualAttendance({ inTab = false }) {
 
       {records && records.length === 0 && (
         <p className="empty">
-          {filtering ? 'No entries match your search or filters.' : 'No manual entries yet. Add a student to record their Time In.'}
+          {filtering ? 'No entries match your search or filters.' : 'No manual entries yet. Add an entry to record a Time In.'}
         </p>
       )}
 

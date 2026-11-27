@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, cachedAnswer } from '../api.js';
 import { useLiveReload } from '../live.js';
 import { TrendChart } from './LibraryVisitTrends.jsx';
+import CategoryFilter, { useWho } from './CategoryFilter.jsx';
 import ExportMenu from './ExportMenu.jsx';
 
 const PERIODS = [
@@ -58,6 +59,7 @@ export default function PeakUsage() {
   const latest = useRef(0);
   const quiet = useRef(false);
 
+  const [who] = useWho();
   const customReady = period !== 'custom' || (from && to);
   const customError = period === 'custom' && from && to && from > to ? 'The start date cannot be after the end date.' : '';
 
@@ -71,6 +73,7 @@ export default function PeakUsage() {
       qs.set('from', from);
       qs.set('to', to);
     }
+    if (who) qs.set('category', who);
     const path = `/statistics/peak?${qs}`;
     // Show the last answer for these filters at once; a fresh one replaces it quietly.
     const kept = cachedAnswer(path);
@@ -87,7 +90,7 @@ export default function PeakUsage() {
       })
       .catch((err) => id === latest.current && setError(err.message))
       .finally(() => id === latest.current && setLoading(false));
-  }, [period, from, to, customReady, customError, refreshKey]);
+  }, [period, from, to, who, customReady, customError, refreshKey]);
 
   useLiveReload(['attendance'], () => {
     quiet.current = true;
@@ -138,7 +141,7 @@ export default function PeakUsage() {
   const hours = data?.hours;
   const closedNames = hours ? hours.closedWeekdays.map((d) => weekdayLong(dayDate(d))) : [];
   const hasVisits = data && data.counted > 0;
-  const exportFilters = data && customReady && !customError ? { range: period, group, ...(period === 'custom' ? { from, to } : {}) } : null;
+  const exportFilters = data && customReady && !customError ? { range: period, group, ...(period === 'custom' ? { from, to } : {}), ...(who ? { category: who } : {}) } : null;
   const periodLabel = data ? `${dayMedium(new Date(`${data.from}T00:00:00Z`))} to ${dayMedium(new Date(`${data.to}T00:00:00Z`))}` : '';
 
   return (
@@ -147,13 +150,14 @@ export default function PeakUsage() {
         <div>
           <h2 id="peak-h">Peak Library Usage</h2>
           <p className="muted">
-            When the library is busiest. Each student counts once per day, at the time they first arrived.
+            When the library is busiest. Each person counts once per day, at the time they first arrived.
           </p>
         </div>
         <ExportMenu chart="peak" filters={exportFilters} />
       </div>
 
       <div className="analytics-controls">
+        <CategoryFilter />
         <div className="filter">
           <label htmlFor="pk-period">Period</label>
           <select id="pk-period" className="field-select" value={period} onChange={onPeriod}>

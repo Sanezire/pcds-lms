@@ -5,7 +5,8 @@ import { recordAudit } from '../audit.js';
 import { requireAuth, requireRole, httpError } from '../middleware/auth.js';
 import { publish } from '../events.js';
 import { ensureStudentsTable } from './kiosk.js';
-import { lockStudent, closeStaleVisits, findOpenVisit, startOfLocalDay } from '../attendance.js';
+import { lockPerson, closeStaleVisits, findOpenVisit, startOfLocalDay } from '../attendance.js';
+import { CATEGORIES, parseCategory } from '../people.js';
 import { libraryStatus } from '../libraryHours.js';
 
 const router = Router();
@@ -13,9 +14,21 @@ const router = Router();
 // Same access as the kiosk screen: signed-in admins only.
 router.use(requireAuth, requireRole(...ATTENDANCE_ROLES));
 
-// Manual entries with the student's details, which come from the student record.
-const COLUMNS = `a.id, s.student_id, s.full_name AS student_name, s.course, s.year_level, s.gender, a.time_in, a.time_out`;
-const FROM = `FROM attendance a JOIN students_data s ON s.id = a.student_data_id`;
+// Manual entries of all three categories as one list. Each row has the person's
+// details from their record: the program (students), department (faculty) or
+// affiliation (visitors) is sent as "course", and only students have a year level.
+// The table and column names come from CATEGORIES, never from user input.
+const branch = (c) => `
+  SELECT '${c.key}' AS category, a.id, p.${c.idColumn} AS student_id, p.full_name AS student_name,
+         CAST(p.${c.groupColumn} AS CHAR(100)) AS course,
+         ${c.key === 'student' ? 'CAST(p.year_level AS UNSIGNED)' : 'CAST(NULL AS UNSIGNED)'} AS year_level,
+         CAST(p.gender AS CHAR(10)) AS gender, a.time_in, a.time_out
+    FROM ${c.attendance} a JOIN ${c.records} p ON p.id = a.${c.fk}
+   WHERE a.type = 'manual'`;
+const manualSql = (category = null) =>
+  (category ? [CATEGORIES[category]] : Object.values(CATEGORIES)).map(branch).join('\n  UNION ALL\n');
+const COLUMNS = 'm.category, m.id, m.student_id, m.student_name, m.course, m.year_level, m.gender, m.time_in, m.time_out';
+const fromManual = (category = null) => `FROM (${manualSql(category)}) m`;
 
 const yearText = (n) => (n ? `${n}${n === 1 ? 'st' : n === 2 ? 'nd' : n === 3 ? 'rd' : 'th'} Year` : 'no year level');
 
@@ -25,7 +38,9 @@ const iso = (d) => (d ? new Date(d).toISOString() : null);
 
 function toRecord(row) {
   return {
+    key: `${row.category}-${row.id}`,
     id: row.id,
+    category: row.category,
     studentId: row.student_id,
     name: row.student_name,
     course: row.course,
@@ -36,35 +51,46 @@ function toRecord(row) {
   };
 }
 
-// Search the student records by name or student ID, so staff can fill in the
-// form from a match. Only what the form needs is returned (never the RFID number).
+// Search the student, faculty and visitor records by name or ID, so staff can fill
+// in the form from a match. ?category= limits the search to one kind. Only what
+// the form needs is returned (never the RFID number).
 router.get('/students', async (req, res, next) => {
   try {
     const q = typeof req.query.q === 'string' ? req.query.q.trim().replace(/\s+/g, ' ').slice(0, 60) : '';
+    const category = parseCategory(req.query.category);
     res.set('Cache-Control', 'no-store');
     if (q.length < 2) return res.json({ students: [] });
 
     await ensureStudentsTable();
     // "|" is the escape character, so a typed % or _ is matched literally.
     const like = `%${q.replace(/[|%_]/g, '|$&')}%`;
-    const rows = await query(
-      `SELECT s.student_id, s.full_name, s.course, s.year_level, s.gender,
-              s.status = 'inactive' AS inactive,
-              EXISTS (SELECT 1 FROM attendance a
-                       WHERE a.student_data_id = s.id AND a.time_out IS NULL
-                         AND a.time_in >= ?) AS timed_in
-         FROM students_data s
-        WHERE s.full_name LIKE ? ESCAPE '|' OR s.student_id LIKE ? ESCAPE '|'
-        ORDER BY s.full_name ASC
-        LIMIT 8`,
-      [startOfLocalDay(), like, like]
+    const since = startOfLocalDay();
+    const found = await Promise.all(
+      (category ? [CATEGORIES[category]] : Object.values(CATEGORIES)).map((c) =>
+        query(
+          `SELECT '${c.key}' AS category, p.${c.idColumn} AS person_id, p.full_name,
+                  p.${c.groupColumn} AS detail,
+                  ${c.key === 'student' ? 'p.year_level' : 'NULL'} AS year_level, p.gender,
+                  p.status = 'inactive' AS inactive,
+                  EXISTS (SELECT 1 FROM ${c.attendance} a
+                           WHERE a.${c.fk} = p.id AND a.time_out IS NULL
+                             AND a.time_in >= ?) AS timed_in
+             FROM ${c.records} p
+            WHERE p.full_name LIKE ? ESCAPE '|' OR p.${c.idColumn} LIKE ? ESCAPE '|'
+            ORDER BY p.full_name ASC
+            LIMIT 8`,
+          [since, like, like]
+        )
+      )
     );
+    const rows = found.flat().sort((a, b) => a.full_name.localeCompare(b.full_name)).slice(0, 8);
     res.json({
       students: rows.map((r) => ({
-        studentId: r.student_id,
+        category: r.category,
+        studentId: r.person_id,
         name: r.full_name,
-        course: r.course,
-        yearLevel: Number(r.year_level),
+        course: r.detail,
+        yearLevel: r.year_level === null ? null : Number(r.year_level),
         gender: r.gender,
         timedIn: Boolean(r.timed_in),
         inactive: Boolean(r.inactive),
@@ -77,23 +103,24 @@ router.get('/students', async (req, res, next) => {
 
 const PAGE_SIZES = [10, 25, 50, 100];
 const OFFSET_MIN = Math.trunc(config.attendance.utcOffsetMinutes);
-const DAY_SQL = `DATE_FORMAT(DATE_ADD(a.time_in, INTERVAL ${OFFSET_MIN} MINUTE), '%Y-%m-%d')`;
+const DAY_SQL = `DATE_FORMAT(DATE_ADD(m.time_in, INTERVAL ${OFFSET_MIN} MINUTE), '%Y-%m-%d')`;
 
 function listFilters(q) {
-  const where = [`a.type = 'manual'`];
+  const where = [];
   const params = [];
+  const category = parseCategory(q.category);
 
   const search = typeof q.search === 'string' ? q.search.trim().replace(/\s+/g, ' ').slice(0, 60) : '';
   if (search) {
     const like = `%${search.replace(/[|%_]/g, '|$&')}%`;
-    where.push(`(s.full_name LIKE ? ESCAPE '|' OR s.student_id LIKE ? ESCAPE '|')`);
+    where.push(`(m.student_name LIKE ? ESCAPE '|' OR m.student_id LIKE ? ESCAPE '|')`);
     params.push(like, like);
   }
 
   const status = q.status ?? 'all';
   if (!['all', 'in', 'out'].includes(status)) throw httpError(400, 'Invalid status.');
-  if (status === 'in') where.push('a.time_out IS NULL');
-  if (status === 'out') where.push('a.time_out IS NOT NULL');
+  if (status === 'in') where.push('m.time_out IS NULL');
+  if (status === 'out') where.push('m.time_out IS NOT NULL');
 
   if (q.date !== undefined && q.date !== '') {
     const ok = typeof q.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(q.date) && !Number.isNaN(Date.parse(`${q.date}T00:00:00Z`));
@@ -102,7 +129,8 @@ function listFilters(q) {
     params.push(q.date);
   }
 
-  return { clause: where.length ? `WHERE ${where.join(' AND ')}` : '', params };
+  // Always ends in a WHERE, so more conditions can be added with AND.
+  return { from: fromManual(category), clause: `WHERE ${where.length ? where.join(' AND ') : '1 = 1'}`, params };
 }
 
 function listPaging(q) {
@@ -121,17 +149,17 @@ function listPaging(q) {
 
 router.get('/', async (req, res, next) => {
   try {
-    const { clause, params } = listFilters(req.query);
+    const { from, clause, params } = listFilters(req.query);
     const { page: wanted, pageSize } = listPaging(req.query);
 
-    const counted = await query(`SELECT COUNT(*) AS total ${FROM} ${clause}`, params);
+    const counted = await query(`SELECT COUNT(*) AS total ${from} ${clause}`, params);
     const total = Number(counted[0].total);
     const totalPages = Math.max(Math.ceil(total / pageSize), 1);
     const page = Math.min(wanted, totalPages);
 
     const rows = await query(
-      `SELECT ${COLUMNS}, ${DAY_SQL} AS day ${FROM} ${clause}
-        ORDER BY a.time_in DESC, a.id DESC
+      `SELECT ${COLUMNS}, ${DAY_SQL} AS day ${from} ${clause}
+        ORDER BY m.time_in DESC, m.category, m.id DESC
         LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`,
       params
     );
@@ -140,7 +168,7 @@ router.get('/', async (req, res, next) => {
     const dayCounts = {};
     if (days.length) {
       const perDay = await query(
-        `SELECT ${DAY_SQL} AS day, COUNT(*) AS entries ${FROM} ${clause}
+        `SELECT ${DAY_SQL} AS day, COUNT(*) AS entries ${from} ${clause}
           AND ${DAY_SQL} IN (${days.map(() => '?').join(',')})
           GROUP BY day`,
         [...params, ...days]
@@ -165,23 +193,38 @@ router.get('/', async (req, res, next) => {
   }
 });
 
-// Manual entries are only for students in the student records; the entry links to
-// the record, which is where its name, course, year level and gender come from.
-async function resolveStudent(body) {
-  const studentId = typeof body?.studentId === 'string' ? body.studentId.trim() : '';
-  if (!studentId || studentId.length > 32) {
-    throw httpError(400, 'Choose a student from the student records.', { studentId: 'Choose a student.' });
+// Manual entries are only for people in the records (students, faculty or
+// visitors); the entry links to the record, which is where its details come from.
+const NOT_FOUND = {
+  student: 'This student is not in the student records.',
+  faculty: 'This faculty member is not in the faculty records.',
+  visitor: 'This visitor is not in the visitor records.',
+};
+async function resolvePerson(body, forced = null) {
+  const category = forced || parseCategory(body?.category ?? 'student', { allowAll: false });
+  const c = CATEGORIES[category];
+  const personId = typeof body?.studentId === 'string' ? body.studentId.trim() : '';
+  if (!personId || personId.length > 32) {
+    throw httpError(400, 'Choose someone from the records.', { studentId: 'Choose someone from the records.' });
   }
   await ensureStudentsTable();
   const rows = await query(
-    'SELECT id, student_id, full_name, course, year_level, gender, status FROM students_data WHERE student_id = ?',
-    [studentId]
+    `SELECT id, ${c.idColumn} AS student_id, full_name, ${c.groupColumn} AS course,
+            ${category === 'student' ? 'year_level' : 'NULL AS year_level'}, gender, status
+       FROM ${c.records} WHERE ${c.idColumn} = ?`,
+    [personId]
   );
-  const s = rows[0];
-  if (!s) {
-    throw httpError(400, 'This student is not in the student records.', { studentId: 'Not in the student records.' });
-  }
-  return s;
+  const p = rows[0];
+  if (!p) throw httpError(400, NOT_FOUND[category], { studentId: 'Not in the records.' });
+  return { ...p, category };
+}
+
+// The category and entry number from the address (/:category/:id).
+function entryParams(params) {
+  const category = parseCategory(params.category, { allowAll: false });
+  const id = Number(params.id);
+  if (!Number.isInteger(id) || id <= 0) throw httpError(400, 'Invalid record.');
+  return { category, id, c: CATEGORIES[category] };
 }
 
 // Like the kiosk, Time In and Time Out are only recorded while the library is open
@@ -202,14 +245,18 @@ router.get('/library-status', (req, res) => {
 });
 
 const alreadyIn = () =>
-  httpError(409, 'This student is already timed in. Time them out first.', {
-    studentId: 'This student is already timed in.',
+  httpError(409, 'This person is already timed in. Time them out first.', {
+    studentId: 'Already timed in.',
   });
 
-const describe = (s) => `${s.full_name} (${s.student_id}), ${s.course}, ${yearText(Number(s.year_level))}`;
+const LABEL = { student: 'student', faculty: 'faculty member', visitor: 'visitor' };
+const describe = (p) =>
+  `${LABEL[p.category]} ${p.full_name} (${p.student_id})${p.course ? `, ${p.course}` : ''}${
+    p.category === 'student' ? `, ${yearText(Number(p.year_level))}` : ''
+  }`;
 
-async function readEntry(id) {
-  const rows = await query(`SELECT ${COLUMNS} ${FROM} WHERE a.id = ? AND a.type = 'manual'`, [id]);
+async function readEntry(category, id) {
+  const rows = await query(`SELECT ${COLUMNS} ${fromManual(category)} WHERE m.id = ?`, [id]);
   return rows[0];
 }
 
@@ -217,24 +264,25 @@ async function readEntry(id) {
 router.post('/', async (req, res, next) => {
   try {
     requireLibraryOpen();
-    const student = await resolveStudent(req.body);
-    if (student.status === 'inactive') throw httpError(409, 'This student is inactive and cannot be timed in.');
+    const person = await resolvePerson(req.body);
+    if (person.status === 'inactive') throw httpError(409, `This ${LABEL[person.category]} is inactive and cannot be timed in.`);
+    const c = CATEGORIES[person.category];
 
     const id = await withTransaction(async (tx) => {
-      // One open visit per student, whether from the kiosk or a manual entry.
-      await lockStudent(tx, student.id);
-      await closeStaleVisits(tx, student.id);
-      if (await findOpenVisit(tx, student.id)) throw alreadyIn();
+      // One open visit per person, whether from the kiosk or a manual entry.
+      await lockPerson(tx, person.category, person.id);
+      await closeStaleVisits(tx, person.category, person.id);
+      if (await findOpenVisit(tx, person.category, person.id)) throw alreadyIn();
       const result = await tx.query(
-        "INSERT INTO attendance (student_data_id, type, time_in) VALUES (?, 'manual', UTC_TIMESTAMP())",
-        [student.id]
+        `INSERT INTO ${c.attendance} (${c.fk}, type, time_in) VALUES (?, 'manual', UTC_TIMESTAMP())`,
+        [person.id]
       );
       return result.insertId;
     });
 
     publish('attendance');
-    await recordAudit(req, 'attendance.time_in', `Timed in ${describe(student)}`);
-    res.status(201).json({ record: toRecord(await readEntry(id)) });
+    await recordAudit(req, 'attendance.time_in', `Timed in ${describe(person)}`);
+    res.status(201).json({ record: toRecord(await readEntry(person.category, id)) });
   } catch (err) {
     next(err);
   }
@@ -242,22 +290,21 @@ router.post('/', async (req, res, next) => {
 
 // Time Out is the server's clock at the moment of the request. Only an entry
 // that is still open can be timed out, so a record is never closed twice.
-router.post('/:id/time-out', async (req, res, next) => {
+router.post('/:category/:id/time-out', async (req, res, next) => {
   try {
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) throw httpError(400, 'Invalid record.');
+    const { category, id, c } = entryParams(req.params);
     requireLibraryOpen();
 
     const result = await query(
-      `UPDATE attendance SET time_out = UTC_TIMESTAMP() WHERE id = ? AND type = 'manual' AND time_out IS NULL`,
+      `UPDATE ${c.attendance} SET time_out = UTC_TIMESTAMP() WHERE id = ? AND type = 'manual' AND time_out IS NULL`,
       [id]
     );
 
-    const row = await readEntry(id);
+    const row = await readEntry(category, id);
     if (!row) throw httpError(404, 'Record not found.');
-    if (!result.affectedRows) throw httpError(409, 'This student was already timed out.');
+    if (!result.affectedRows) throw httpError(409, 'This person was already timed out.');
     publish('attendance');
-    await recordAudit(req, 'attendance.time_out', `Timed out ${row.student_name} (${row.student_id})`);
+    await recordAudit(req, 'attendance.time_out', `Timed out ${LABEL[category]} ${row.student_name} (${row.student_id})`);
 
     res.json({ record: toRecord(row) });
   } catch (err) {
@@ -265,46 +312,45 @@ router.post('/:id/time-out', async (req, res, next) => {
   }
 });
 
-// Move an entry to a different student. The times are never changed here.
-router.patch('/:id', async (req, res, next) => {
+// Move an entry to a different person of the same category. The times are never changed here.
+router.patch('/:category/:id', async (req, res, next) => {
   try {
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) throw httpError(400, 'Invalid record.');
-
-    const student = await resolveStudent(req.body);
+    const { category, id, c } = entryParams(req.params);
+    const person = await resolvePerson(req.body, category);
     await withTransaction(async (tx) => {
-      await lockStudent(tx, student.id);
-      const [entry] = await tx.query(`SELECT id, time_out FROM attendance WHERE id = ? AND type = 'manual'`, [id]);
+      await lockPerson(tx, category, person.id);
+      const [entry] = await tx.query(`SELECT id, time_out FROM ${c.attendance} WHERE id = ? AND type = 'manual'`, [id]);
       if (!entry) throw httpError(404, 'Record not found.');
-      // An open entry cannot move to a student who already has an open visit.
+      // An open entry cannot move to someone who already has an open visit.
       if (!entry.time_out) {
-        const open = await findOpenVisit(tx, student.id);
+        const open = await findOpenVisit(tx, category, person.id);
         if (open && open.id !== id) throw alreadyIn();
       }
-      await tx.query('UPDATE attendance SET student_data_id = ? WHERE id = ?', [student.id, id]);
+      await tx.query(`UPDATE ${c.attendance} SET ${c.fk} = ? WHERE id = ?`, [person.id, id]);
     });
 
     publish('attendance');
-    await recordAudit(req, 'attendance.edit', `Edited a manual attendance entry: now ${describe(student)}, ${student.gender}`);
-    res.json({ record: toRecord(await readEntry(id)) });
+    await recordAudit(req, 'attendance.edit', `Edited a manual attendance entry: now ${describe(person)}, ${person.gender}`);
+    res.json({ record: toRecord(await readEntry(category, id)) });
   } catch (err) {
     next(err);
   }
 });
 
-router.delete('/:id', async (req, res, next) => {
+router.delete('/:category/:id', async (req, res, next) => {
   try {
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) throw httpError(400, 'Invalid record.');
+    const { category, id, c } = entryParams(req.params);
 
-    const before = await readEntry(id);
-    const result = await query(`DELETE FROM attendance WHERE id = ? AND type = 'manual'`, [id]);
+    const before = await readEntry(category, id);
+    const result = await query(`DELETE FROM ${c.attendance} WHERE id = ? AND type = 'manual'`, [id]);
     if (!result.affectedRows) throw httpError(404, 'Record not found.');
     publish('attendance');
     await recordAudit(
       req,
       'attendance.delete',
-      before ? `Deleted the manual attendance entry of ${before.student_name} (${before.student_id})` : 'Deleted a manual attendance entry'
+      before
+        ? `Deleted the manual attendance entry of ${LABEL[category]} ${before.student_name} (${before.student_id})`
+        : 'Deleted a manual attendance entry'
     );
 
     res.json({ ok: true });

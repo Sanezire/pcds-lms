@@ -66,13 +66,26 @@ function Tile({ label, value, detail, tone }) {
   );
 }
 
+// "12 students · 2 faculty · 1 visitor" once faculty or visitors are counted;
+// until then the tile keeps its usual line.
+function split(summary, field, fallback) {
+  const per = summary?.byCategory;
+  if (!per || !(per.faculty?.[field] || per.visitor?.[field])) return fallback;
+  const part = (count, one, many) => `${number.format(count)} ${count === 1 ? one : many}`;
+  return [
+    part(per.student?.[field] || 0, 'student', 'students'),
+    part(per.faculty?.[field] || 0, 'faculty', 'faculty'),
+    part(per.visitor?.[field] || 0, 'visitor', 'visitors'),
+  ].join(' · ');
+}
+
 export function SummaryTiles({ summary }) {
   const n = (v) => (summary ? number.format(v) : '–');
   const average = summary ? summary.averageStayMinutes : null;
   return (
     <dl className="summary-tiles" aria-label="Today at a glance">
-      <Tile label="Visits today" value={n(summary?.visitsToday)} detail="Each student counted once" />
-      <Tile label="Inside now" value={n(summary?.insideNow)} detail="Timed in, not yet out" tone="in" />
+      <Tile label="Visits today" value={n(summary?.visitsToday)} detail={split(summary, 'visitsToday', 'Each person counted once')} />
+      <Tile label="Inside now" value={n(summary?.insideNow)} detail={split(summary, 'insideNow', 'Timed in, not yet out')} tone="in" />
       <Tile
         label="Timed out today"
         value={n(summary?.timedOutToday)}

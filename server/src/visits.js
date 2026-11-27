@@ -1,11 +1,18 @@
-// Every visit as one row, with the student's details from students_data.
-// attendance already holds one row per visit (Time In and Time Out together),
-// whether it was a kiosk card tap ('rfid') or entered by staff ('manual').
+// Every visit as one row, with the person's details from their record.
+// Students, faculty and visitors each have their own attendance table (one row per
+// visit, Time In and Time Out together, from a kiosk card tap ('rfid') or entered
+// by staff ('manual')); this reads them as one list with a `category` column
+// ('student', 'faculty', 'visitor'). student_name / student_id hold the person's
+// name and ID whatever the category. course is the program for students, the
+// department for faculty and the affiliation for visitors; only students have a
+// year level.
 //
-// visitsSql(fromDay, toDay) only reads visits that started around those school
-// days ('YYYY-MM-DD', the school's local days), which is much faster on a large
-// table. Callers still filter by the exact day.
+// visitsSql(fromDay, toDay, category) only reads visits that started around those
+// school days ('YYYY-MM-DD', the school's local days), which is much faster on a
+// large table, and only the one category when it is given. Callers still filter by
+// the exact day.
 import { config } from './config.js';
+import { CATEGORIES } from './people.js';
 
 const OFFSET_MIN = Math.trunc(config.attendance.utcOffsetMinutes);
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -16,26 +23,43 @@ function bound(day, addDays) {
   return new Date(t).toISOString().slice(0, 19).replace('T', ' ');
 }
 
-export function visitsSql(fromDay = null, toDay = null) {
+const categoriesFor = (category) => {
+  if (category && !CATEGORIES[category]) throw new Error(`Invalid category ${category}`);
+  return category ? [CATEGORIES[category]] : Object.values(CATEGORIES);
+};
+
+export function visitsSql(fromDay = null, toDay = null, category = null) {
   // The bounds are built here from checked dates, never from user text.
   const range = [
     fromDay ? `a.time_in >= '${bound(fromDay, -1)}'` : '',
     toDay ? `a.time_in < '${bound(toDay, 2)}'` : '',
   ].filter(Boolean);
-  return `
-  SELECT CAST(a.type AS CHAR(10)) AS attendance_type,
+  const where = range.length ? `WHERE ${range.join(' AND ')}` : '';
+  return categoriesFor(category)
+    .map(
+      (c) => `
+  SELECT CAST('${c.key}' AS CHAR(10)) AS category,
+         CAST(a.type AS CHAR(10)) AS attendance_type,
          a.id AS source_id,
-         s.full_name AS student_name,
-         s.student_id AS student_id,
-         CAST(s.course AS CHAR(100)) AS course,
-         CAST(s.gender AS CHAR(10)) AS gender,
-         CAST(s.year_level AS UNSIGNED) AS year_level,
+         p.full_name AS student_name,
+         p.${c.idColumn} AS student_id,
+         CAST(p.${c.groupColumn} AS CHAR(100)) AS course,
+         CAST(p.gender AS CHAR(10)) AS gender,
+         ${c.key === 'student' ? 'CAST(p.year_level AS UNSIGNED)' : 'CAST(NULL AS UNSIGNED)'} AS year_level,
          a.time_in AS time_in,
          a.time_out AS time_out
-    FROM attendance a
-    JOIN students_data s ON s.id = a.student_data_id
-   ${range.length ? `WHERE ${range.join(' AND ')}` : ''}
-`;
+    FROM ${c.attendance} a
+    JOIN ${c.records} p ON p.id = a.${c.fk}
+   ${where}`
+    )
+    .join('\n  UNION ALL');
+}
+
+// Just the Time In of every visit (for the years and the first day that have visits).
+export function visitStartsSql(category = null) {
+  return categoriesFor(category)
+    .map((c) => `SELECT time_in FROM ${c.attendance}`)
+    .join(' UNION ALL ');
 }
 
 export const VISITS_SQL = visitsSql();

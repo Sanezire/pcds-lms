@@ -101,7 +101,7 @@ async function summarySection(opts) {
     id: 'summary',
     title: 'Library Visit Summary',
     description:
-      'Students who visited the library in the selected period. A student who times in and out several times in one day counts as one visit.',
+      'Students, faculty and visitors who came to the library in the selected period. A person who times in and out several times in one day counts as one visit.',
     period,
     filters: [['Period', `${SUMMARY_RANGE_LABELS[opts.query.range]} (${period})`]],
     summary: `${visitsText(data.periodTotal)} from ${period}`,
@@ -121,6 +121,15 @@ async function summarySection(opts) {
           ['Visits this week', s.thisWeek],
           ['Visits today', s.today],
         ],
+      },
+      {
+        title: 'Visits by category',
+        columns: [
+          { label: 'Category', weight: 3 },
+          { label: 'Visits in the period', weight: 1, num: true },
+        ],
+        rows: data.byCategory.map((b) => [CATEGORY_PLURAL[b.category], b.visits]),
+        footer: ['Total', data.periodTotal],
       },
       {
         title: daily ? 'Visits per day' : 'Visits per month',
@@ -237,7 +246,7 @@ async function trendsSection(opts) {
     id: 'trends',
     title: 'Library Visit Trends',
     description:
-      'How library usage changes over time, as daily, monthly or yearly visit counts, or a comparison of years. A student counts once per day.',
+      'How library usage changes over time, as daily, monthly or yearly visit counts, or a comparison of years. A person counts once per day.',
     period,
     filters,
     summary: `${visitsText(data.total)} in total`,
@@ -294,7 +303,7 @@ async function peakSection(opts) {
     }. Only visits during these times are counted${
       data.offHours > 0 ? `; ${visitsText(data.offHours)} outside them ${data.offHours === 1 ? 'is' : 'are'} left out` : ''
     }.`,
-    'Each student counts once per day, at the time they first arrived.',
+    'Each person counts once per day, at the time they first arrived.',
   ];
 
   return {
@@ -497,9 +506,18 @@ async function programsSection(opts) {
 
 const BUILDERS = { summary: summarySection, trends: trendsSection, peak: peakSection, programs: programsSection };
 
-// Every section lists its period first, once.
-function finish(section) {
+const CATEGORY_PLURAL = { student: 'Students', faculty: 'Faculty', visitor: 'Visitors' };
+
+// Every section lists its period first, once, then who is counted.
+function finish(section, options) {
   if (!section.filters.some(([label]) => label === 'Period')) section.filters.unshift(['Period', section.period]);
+  const category = options?.query?.category;
+  if (section.id === 'programs') {
+    section.filters.push(['Counted', 'Students only']);
+  } else {
+    section.filters.push(['Counted', category ? `${CATEGORY_PLURAL[category]} only` : 'Students, faculty and visitors']);
+    if (category) section.audit += `, ${CATEGORY_PLURAL[category]} only`;
+  }
   return section;
 }
 
@@ -508,9 +526,9 @@ export async function buildSections(parsed) {
   if (parsed.chart === 'all') {
     const sections = [];
     for (const id of ['summary', 'trends', 'peak', 'programs']) {
-      sections.push(finish(await BUILDERS[id](DEFAULT_OPTIONS[id])));
+      sections.push(finish(await BUILDERS[id](DEFAULT_OPTIONS[id]), DEFAULT_OPTIONS[id]));
     }
     return sections;
   }
-  return [finish(await BUILDERS[parsed.chart](parsed.options))];
+  return [finish(await BUILDERS[parsed.chart](parsed.options), parsed.options)];
 }

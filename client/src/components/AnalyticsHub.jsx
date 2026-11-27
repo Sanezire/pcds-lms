@@ -8,6 +8,7 @@ import Analytics from './Analytics.jsx';
 import LibraryVisitTrends from './LibraryVisitTrends.jsx';
 import PeakUsage, { hourRange } from './PeakUsage.jsx';
 import ProgramYearVisits, { summarize } from './ProgramYearVisits.jsx';
+import CategoryFilter, { useWho } from './CategoryFilter.jsx';
 
 const number = new Intl.NumberFormat();
 
@@ -60,8 +61,10 @@ function MiniLine({ values }) {
 
 // ---- Preview content for each chart ----
 
-function SummaryPreview() {
-  const { data, error } = usePreviewData('/statistics/visits?range=last30');
+const withWho = (path, who) => (who ? `${path}&category=${who}` : path);
+
+function SummaryPreview({ who }) {
+  const { data, error } = usePreviewData(withWho('/statistics/visits?range=last30', who));
   if (error && !data) return <p className="mini-note">Could not load.</p>;
   if (!data) return <p className="mini-note">Loading…</p>;
   return (
@@ -78,8 +81,8 @@ function SummaryPreview() {
   );
 }
 
-function TrendsPreview() {
-  const { data, error } = usePreviewData('/statistics/trends?report=monthly');
+function TrendsPreview({ who }) {
+  const { data, error } = usePreviewData(withWho('/statistics/trends?report=monthly', who));
   if (error && !data) return <p className="mini-note">Could not load.</p>;
   if (!data) return <p className="mini-note">Loading…</p>;
   const shown = data.buckets.filter((b) => !b.future);
@@ -95,8 +98,8 @@ function TrendsPreview() {
   );
 }
 
-function PeakPreview() {
-  const { data, error } = usePreviewData('/statistics/peak?range=last30');
+function PeakPreview({ who }) {
+  const { data, error } = usePreviewData(withWho('/statistics/peak?range=last30', who));
   if (error && !data) return <p className="mini-note">Could not load.</p>;
   if (!data) return <p className="mini-note">Loading…</p>;
   const busiest = data.insights.busiestHour;
@@ -112,7 +115,7 @@ function PeakPreview() {
   );
 }
 
-function ProgramPreview() {
+function ProgramPreview({ who }) {
   const { data, error } = usePreviewData('/statistics/program-year?range=all');
   if (error && !data) return <p className="mini-note">Could not load.</p>;
   if (!data) return <p className="mini-note">Loading…</p>;
@@ -128,6 +131,7 @@ function ProgramPreview() {
       <MiniBars values={programs.map((p) => p.total)} />
       <p className="mini-foot muted">
         {number.format(programs.length)} {programs.length === 1 ? 'program' : 'programs'} · {number.format(data.total)} {data.total === 1 ? 'visit' : 'visits'}
+        {who && who !== 'student' ? ' · students only' : ''}
       </p>
     </>
   );
@@ -161,14 +165,16 @@ function ExportAllButton() {
 export default function AnalyticsHub() {
   const [params, setParams] = useSearchParams();
   const chart = CHARTS.find((c) => c.id === params.get('chart')) || null;
+  const [who] = useWho();
+  const keep = who ? { who } : {};
   const lastOpened = useRef(null);
   const detailRef = useRef(null);
 
   const open = (id) => {
     lastOpened.current = id;
-    setParams({ view: 'analytics', chart: id });
+    setParams({ view: 'analytics', chart: id, ...keep });
   };
-  const back = () => setParams({ view: 'analytics' });
+  const back = () => setParams({ view: 'analytics', ...keep });
 
   // Keyboard users land on the detail view, or back on the card they opened.
   useEffect(() => {
@@ -201,8 +207,13 @@ export default function AnalyticsHub() {
   return (
     <>
     <div className="analytics-toolbar">
-      <p className="muted">Open a chart to see it in detail and export it, or print every chart at once.</p>
-      <ExportAllButton />
+      <div className="analytics-controls">
+        <CategoryFilter />
+      </div>
+      <div className="analytics-toolbar-end">
+        <p className="muted">Open a chart to see it in detail and export it, or print every chart at once.</p>
+        <ExportAllButton />
+      </div>
     </div>
     <ul className="chart-cards" aria-label="Analytics charts">
       {CHARTS.map((c) => (
@@ -215,7 +226,7 @@ export default function AnalyticsHub() {
               </span>
             </span>
             <span className="chart-card-body">
-              <c.Preview />
+              <c.Preview who={who} />
             </span>
           </button>
         </li>

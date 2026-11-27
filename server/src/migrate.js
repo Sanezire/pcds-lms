@@ -1,5 +1,8 @@
 import { query } from './db.js';
 import { closingTimeSql } from './attendance.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
 
 const ROLE_COLUMN = `ENUM('admin', 'student', 'super_admin', 'student_assistant') NOT NULL DEFAULT 'student'`;
@@ -45,6 +48,18 @@ export function ensureStudentsTable() {
   return studentsTableReady;
 }
 
+// Faculty and visitor records and their attendance (added after students). The
+// CREATE TABLE statements are read from schema.sql, so there is one definition.
+const PEOPLE_TABLES = ['faculty_data', 'visitors_data', 'faculty_attendance', 'visitor_attendance'];
+async function ensurePeopleTables() {
+  const schema = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'schema.sql'), 'utf8');
+  for (const table of PEOPLE_TABLES) {
+    const m = schema.match(new RegExp(`CREATE TABLE IF NOT EXISTS ${table} \\([\\s\\S]*?\\) ENGINE=[^;]*;`));
+    if (!m) throw new Error(`schema.sql has no ${table} table.`);
+    await query(m[0]);
+  }
+}
+
 export async function ensureSchema() {
   await query(
     `CREATE TABLE IF NOT EXISTS app_settings (
@@ -86,6 +101,7 @@ export async function ensureSchema() {
 
   // Prepare the student table before migrating attendance.
   await ensureStudentsTable();
+  await ensurePeopleTables();
   const hasStatus = await query("SELECT 1 FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='students_data' AND column_name='status'");
   if (!hasStatus.length) await query("ALTER TABLE students_data ADD COLUMN status ENUM('active','inactive') NOT NULL DEFAULT 'active'");
   const columns = async (table) => (await query(`SELECT COLUMN_NAME FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ?`, [table])).map((r) => r.COLUMN_NAME);

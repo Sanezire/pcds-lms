@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError, kioskKey } from '../api.js';
 import { useLiveReload } from '../live.js';
 import { WELCOME_TEXT, GOODBYE_TEXT } from '../toast.js';
+import { categoryOf } from '../categories.js';
 import '../kiosk.css';
 
 const LOGO_SRC = '/images/pcds_logo.png';
@@ -209,7 +210,8 @@ export default function Kiosk() {
         // number). An ID with its own message shows that instead of the welcome line.
         const line = data.message || (data.attendance.action === 'out' ? GOODBYE_TEXT : WELCOME_TEXT);
         toastId.current += 1;
-        const toast = { id: toastId.current, title: line, text: data.attendance.studentId };
+        const who = data.attendance.category && data.attendance.category !== 'student' ? `${categoryOf(data.attendance.category).label} · ` : '';
+        const toast = { id: toastId.current, title: line, text: `${who}${data.attendance.studentId}` };
         // Newest goes last; when over the limit the oldest are dropped from the top.
         setToasts((list) => [...list, toast].slice(-MAX_TOASTS));
         scheduleClear(SUCCESS_MS);
@@ -353,7 +355,7 @@ export default function Kiosk() {
     };
   }, []);
   const reader = focused
-    ? { tone: 'ok', title: 'Reader Ready', note: 'Waiting for the next student…' }
+    ? { tone: 'ok', title: 'Reader Ready', note: 'Waiting for the next tap…' }
     : { tone: 'warn', title: 'Reader Inactive', note: 'Tap anywhere on the screen to activate.' };
 
   return (
@@ -450,7 +452,9 @@ export default function Kiosk() {
                     </p>
                     <p className="kiosk-idcard-time">{timeFmt.format(new Date(result.recordedAt))}</p>
                     <div className="kiosk-idcard-id">
-                      <span className="kiosk-idcard-label">ID No.</span>
+                      <span className="kiosk-idcard-label">
+                        {result.category && result.category !== 'student' ? categoryOf(result.category).idLabel : 'ID No.'}
+                      </span>
                       <span className="kiosk-idcard-num">{result.studentId}</span>
                     </div>
                   </div>

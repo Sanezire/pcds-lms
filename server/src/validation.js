@@ -193,3 +193,37 @@ export function validateStudentRecord(body = {}) {
 
   return { errors, values: { rfidNumber: rfidNumber || null, studentId, fullName, course, gender, yearLevel } };
 }
+
+// ---- Faculty and visitor records (faculty_data, visitors_data) ----
+const FACULTY_ID_RE = /^[A-Z0-9][A-Z0-9-]{2,19}$/;
+
+function personBasics(body) {
+  const rfidNumber = asString(body.rfidNumber).trim().toUpperCase();
+  const fullName = asString(body.fullName).trim().replace(/\s+/g, ' ');
+  const gender = GENDER_WORDS[asString(body.gender).trim().toLowerCase()] || '';
+  const errors = {};
+  if (rfidNumber && !RFID_RE.test(rfidNumber)) errors.rfidNumber = 'RFID number must be 4 to 32 hexadecimal characters (0-9, A-F).';
+  if (fullName.length < 2 || fullName.length > 100) errors.fullName = 'Enter the full name (2 to 100 characters).';
+  else if (!NAME_RE.test(fullName)) errors.fullName = 'Name can only contain letters, spaces, commas, periods, apostrophes and hyphens.';
+  if (!gender) errors.gender = 'Choose a gender.';
+  return { errors, values: { rfidNumber: rfidNumber || null, fullName, gender } };
+}
+
+export function validateFacultyRecord(body = {}) {
+  const { errors, values } = personBasics(body);
+  const facultyId = asString(body.facultyId).trim().toUpperCase();
+  const department = asString(body.department).trim().replace(/\s+/g, ' ');
+  if (!FACULTY_ID_RE.test(facultyId)) {
+    errors.facultyId = 'Faculty ID must be 3 to 20 characters: letters, numbers and hyphens (for example FAC-0012).';
+  }
+  if (department.length < 2 || department.length > 100) errors.department = 'Enter the department (2 to 100 characters).';
+  return { errors, values: { ...values, facultyId, department } };
+}
+
+// The visitor ID is assigned by the server, so it is not part of the form.
+export function validateVisitorRecord(body = {}) {
+  const { errors, values } = personBasics(body);
+  const affiliation = asString(body.affiliation).trim().replace(/\s+/g, ' ');
+  if (affiliation.length > 100) errors.affiliation = 'Affiliation can be up to 100 characters.';
+  return { errors, values: { ...values, affiliation } };
+}
