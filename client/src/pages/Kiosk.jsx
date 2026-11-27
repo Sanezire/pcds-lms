@@ -211,7 +211,11 @@ export default function Kiosk() {
         const line = data.message || (data.attendance.action === 'out' ? GOODBYE_TEXT : WELCOME_TEXT);
         toastId.current += 1;
         const who = data.attendance.category && data.attendance.category !== 'student' ? `${categoryOf(data.attendance.category).label} · ` : '';
-        const toast = { id: toastId.current, title: line, text: `${who}${data.attendance.studentId}` };
+        const toast = {
+          id: toastId.current,
+          title: line,
+          text: data.attendance.category === 'visitor' ? categoryOf('visitor').label : `${who}${data.attendance.studentId}`,
+        };
         // Newest goes last; when over the limit the oldest are dropped from the top.
         setToasts((list) => [...list, toast].slice(-MAX_TOASTS));
         scheduleClear(SUCCESS_MS);
@@ -453,7 +457,7 @@ export default function Kiosk() {
                     <p className="kiosk-idcard-time">{timeFmt.format(new Date(result.recordedAt))}</p>
                     <div className="kiosk-idcard-id">
                       <span className="kiosk-idcard-label">
-                        {result.category && result.category !== 'student' ? categoryOf(result.category).idLabel : 'ID No.'}
+                        {result.category === 'visitor' ? 'Category' : result.category && result.category !== 'student' ? categoryOf(result.category).idLabel : 'ID No.'}
                       </span>
                       <span className="kiosk-idcard-num">{result.studentId}</span>
                     </div>

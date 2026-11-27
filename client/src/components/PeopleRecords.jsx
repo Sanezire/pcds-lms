@@ -44,7 +44,7 @@ const KINDS = {
     groupLabel: 'Affiliation',
     groupAll: 'All affiliations',
     empty: { rfidNumber: '', fullName: '', affiliation: '', gender: '' },
-    intro: 'Register a visitor once; a Visitor ID (VIS-00001, …) is given automatically. A visitor pass card is optional.',
+    intro: 'Visitors do not need to be registered: a card the system does not know is recorded as a Visitor automatically. Register a visitor only to keep a named pass card; a Visitor ID (VIS-00001, …) is given automatically.',
   },
 };
 

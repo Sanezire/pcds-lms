@@ -5,7 +5,7 @@ import { recordAudit } from '../audit.js';
 import { requireAuth, requireRole, httpError } from '../middleware/auth.js';
 import { publish } from '../events.js';
 import { ensureStudentsTable } from './kiosk.js';
-import { lockPerson, closeStaleVisits, findOpenVisit, startOfLocalDay } from '../attendance.js';
+import { lockPerson, closeStaleVisits, findOpenVisit, startOfLocalDay, closeStaleAnonymousVisits } from '../attendance.js';
 import { CATEGORIES, parseCategory } from '../people.js';
 import { libraryStatus } from '../libraryHours.js';
 
@@ -18,16 +18,22 @@ router.use(requireAuth, requireRole(...ATTENDANCE_ROLES));
 // details from their record: the program (students), department (faculty) or
 // affiliation (visitors) is sent as "course", and only students have a year level.
 // The table and column names come from CATEGORIES, never from user input.
-const branch = (c) => `
-  SELECT '${c.key}' AS category, a.id, p.${c.idColumn} AS student_id, p.full_name AS student_name,
-         CAST(p.${c.groupColumn} AS CHAR(100)) AS course,
+const branch = (c) => {
+  const visitor = c.key === 'visitor';
+  return `
+  SELECT '${c.key}' AS category, a.id,
+         ${visitor ? `COALESCE(p.${c.idColumn}, '')` : `p.${c.idColumn}`} AS student_id,
+         ${visitor ? "COALESCE(p.full_name, 'Visitor')" : 'p.full_name'} AS student_name,
+         CAST(${visitor ? `COALESCE(p.${c.groupColumn}, '')` : `p.${c.groupColumn}`} AS CHAR(100)) AS course,
          ${c.key === 'student' ? 'CAST(p.year_level AS UNSIGNED)' : 'CAST(NULL AS UNSIGNED)'} AS year_level,
-         CAST(p.gender AS CHAR(10)) AS gender, a.time_in, a.time_out
-    FROM ${c.attendance} a JOIN ${c.records} p ON p.id = a.${c.fk}
+         CAST(p.gender AS CHAR(10)) AS gender, a.time_in, a.time_out,
+         ${visitor ? 'CAST(a.visitor_data_id IS NULL AS UNSIGNED)' : 'CAST(0 AS UNSIGNED)'} AS anonymous
+    FROM ${c.attendance} a ${visitor ? 'LEFT JOIN' : 'JOIN'} ${c.records} p ON p.id = a.${c.fk}
    WHERE a.type = 'manual'`;
+};
 const manualSql = (category = null) =>
   (category ? [CATEGORIES[category]] : Object.values(CATEGORIES)).map(branch).join('\n  UNION ALL\n');
-const COLUMNS = 'm.category, m.id, m.student_id, m.student_name, m.course, m.year_level, m.gender, m.time_in, m.time_out';
+const COLUMNS = 'm.category, m.id, m.student_id, m.student_name, m.course, m.year_level, m.gender, m.time_in, m.time_out, m.anonymous';
 const fromManual = (category = null) => `FROM (${manualSql(category)}) m`;
 
 const yearText = (n) => (n ? `${n}${n === 1 ? 'st' : n === 2 ? 'nd' : n === 3 ? 'rd' : 'th'} Year` : 'no year level');
@@ -41,7 +47,8 @@ function toRecord(row) {
     key: `${row.category}-${row.id}`,
     id: row.id,
     category: row.category,
-    studentId: row.student_id,
+    studentId: Number(row.anonymous) ? null : row.student_id,
+    anonymous: Boolean(Number(row.anonymous)),
     name: row.student_name,
     course: row.course,
     yearLevel: row.year_level === null ? null : Number(row.year_level),
@@ -250,6 +257,8 @@ const alreadyIn = () =>
   });
 
 const LABEL = { student: 'student', faculty: 'faculty member', visitor: 'visitor' };
+const entryText = (category, row) =>
+  Number(row.anonymous) ? 'a visitor (no record)' : `${LABEL[category]} ${row.student_name} (${row.student_id})`;
 const describe = (p) =>
   `${LABEL[p.category]} ${p.full_name} (${p.student_id})${p.course ? `, ${p.course}` : ''}${
     p.category === 'student' ? `, ${yearText(Number(p.year_level))}` : ''
@@ -260,10 +269,48 @@ async function readEntry(category, id) {
   return rows[0];
 }
 
+const REMEMBER_REQUEST_MS = 2 * 60 * 1000;
+const issued = new Map();
+
+function issueOnce(requestId, create) {
+  const now = Date.now();
+  for (const [key, value] of issued) if (now - value.at > REMEMBER_REQUEST_MS) issued.delete(key);
+  if (requestId && issued.has(requestId)) return { fresh: false, id: issued.get(requestId).id };
+  const id = create();
+  if (requestId) {
+    issued.set(requestId, { at: now, id });
+    id.catch(() => issued.delete(requestId));
+  }
+  return { fresh: true, id };
+}
+
+const isAnonymousVisitor = (body) =>
+  body?.category === 'visitor' && !(typeof body.studentId === 'string' && body.studentId.trim());
+
+async function timeInAnonymousVisitor(req, res) {
+  const requestId = typeof req.body?.requestId === 'string' && /^[A-Za-z0-9-]{8,64}$/.test(req.body.requestId) ? req.body.requestId : null;
+  const { fresh, id: pending } = issueOnce(requestId, async () => {
+    await closeStaleAnonymousVisits();
+    return withTransaction(async (tx) => {
+      const result = await tx.query(
+        `INSERT INTO visitor_attendance (visitor_data_id, rfid_number, type, time_in) VALUES (NULL, NULL, 'manual', UTC_TIMESTAMP())`
+      );
+      return result.insertId;
+    });
+  });
+  const id = await pending;
+  if (fresh) {
+    publish('attendance');
+    await recordAudit(req, 'attendance.time_in', 'Timed in a visitor (no record)');
+  }
+  res.status(fresh ? 201 : 200).json({ record: toRecord(await readEntry('visitor', id)) });
+}
+
 // Time In is the server's clock at the moment of submission.
 router.post('/', async (req, res, next) => {
   try {
     requireLibraryOpen();
+    if (isAnonymousVisitor(req.body)) return await timeInAnonymousVisitor(req, res);
     const person = await resolvePerson(req.body);
     if (person.status === 'inactive') throw httpError(409, `This ${LABEL[person.category]} is inactive and cannot be timed in.`);
     const c = CATEGORIES[person.category];
@@ -304,7 +351,7 @@ router.post('/:category/:id/time-out', async (req, res, next) => {
     if (!row) throw httpError(404, 'Record not found.');
     if (!result.affectedRows) throw httpError(409, 'This person was already timed out.');
     publish('attendance');
-    await recordAudit(req, 'attendance.time_out', `Timed out ${LABEL[category]} ${row.student_name} (${row.student_id})`);
+    await recordAudit(req, 'attendance.time_out', `Timed out ${entryText(category, row)}`);
 
     res.json({ record: toRecord(row) });
   } catch (err) {
@@ -319,8 +366,11 @@ router.patch('/:category/:id', async (req, res, next) => {
     const person = await resolvePerson(req.body, category);
     await withTransaction(async (tx) => {
       await lockPerson(tx, category, person.id);
-      const [entry] = await tx.query(`SELECT id, time_out FROM ${c.attendance} WHERE id = ? AND type = 'manual'`, [id]);
+      const [entry] = await tx.query(`SELECT * FROM ${c.attendance} WHERE id = ? AND type = 'manual'`, [id]);
       if (!entry) throw httpError(404, 'Record not found.');
+      if (category === 'visitor' && entry.visitor_data_id === null) {
+        throw httpError(409, 'This visitor was recorded without a record, so there is no one to change it to. Delete the entry and record it again if needed.');
+      }
       // An open entry cannot move to someone who already has an open visit.
       if (!entry.time_out) {
         const open = await findOpenVisit(tx, category, person.id);
@@ -348,9 +398,7 @@ router.delete('/:category/:id', async (req, res, next) => {
     await recordAudit(
       req,
       'attendance.delete',
-      before
-        ? `Deleted the manual attendance entry of ${LABEL[category]} ${before.student_name} (${before.student_id})`
-        : 'Deleted a manual attendance entry'
+      before ? `Deleted the manual attendance entry of ${entryText(category, before)}` : 'Deleted a manual attendance entry'
     );
 
     res.json({ ok: true });

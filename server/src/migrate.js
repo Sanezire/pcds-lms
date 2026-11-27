@@ -50,7 +50,7 @@ export function ensureStudentsTable() {
 
 // Faculty and visitor records and their attendance (added after students). The
 // CREATE TABLE statements are read from schema.sql, so there is one definition.
-const PEOPLE_TABLES = ['faculty_data', 'visitors_data', 'faculty_attendance', 'visitor_attendance'];
+const PEOPLE_TABLES = ['faculty_data', 'visitors_data', 'faculty_attendance', 'visitor_attendance', 'visitor_cards'];
 async function ensurePeopleTables() {
   const schema = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'schema.sql'), 'utf8');
   for (const table of PEOPLE_TABLES) {
@@ -58,6 +58,25 @@ async function ensurePeopleTables() {
     if (!m) throw new Error(`schema.sql has no ${table} table.`);
     await query(m[0]);
   }
+}
+
+async function ensureAnonymousVisitors() {
+  const cols = await query(
+    `SELECT COLUMN_NAME AS name, IS_NULLABLE AS nullable FROM information_schema.columns
+      WHERE table_schema = DATABASE() AND table_name = 'visitor_attendance'`
+  );
+  const nullable = new Map(cols.map((c) => [c.name, c.nullable]));
+  if (!nullable.has('rfid_number')) {
+    await query('ALTER TABLE visitor_attendance ADD COLUMN rfid_number VARCHAR(32) NULL AFTER visitor_data_id');
+  }
+  if (nullable.get('visitor_data_id') === 'NO') {
+    await query('ALTER TABLE visitor_attendance MODIFY visitor_data_id BIGINT UNSIGNED NULL');
+  }
+  const index = await query(
+    `SELECT 1 FROM information_schema.statistics
+      WHERE table_schema = DATABASE() AND table_name = 'visitor_attendance' AND index_name = 'idx_visitor_attendance_card_time_in'`
+  );
+  if (!index.length) await query('CREATE INDEX idx_visitor_attendance_card_time_in ON visitor_attendance (rfid_number, time_in)');
 }
 
 export async function ensureSchema() {
@@ -102,6 +121,7 @@ export async function ensureSchema() {
   // Prepare the student table before migrating attendance.
   await ensureStudentsTable();
   await ensurePeopleTables();
+  await ensureAnonymousVisitors();
   const hasStatus = await query("SELECT 1 FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='students_data' AND column_name='status'");
   if (!hasStatus.length) await query("ALTER TABLE students_data ADD COLUMN status ENUM('active','inactive') NOT NULL DEFAULT 'active'");
   const columns = async (table) => (await query(`SELECT COLUMN_NAME FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ?`, [table])).map((r) => r.COLUMN_NAME);

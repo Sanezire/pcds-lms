@@ -132,15 +132,22 @@ CREATE TABLE IF NOT EXISTS faculty_attendance (
 
 CREATE TABLE IF NOT EXISTS visitor_attendance (
   id              BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-  visitor_data_id BIGINT UNSIGNED NOT NULL,
+  visitor_data_id BIGINT UNSIGNED NULL,
+  rfid_number     VARCHAR(32)     NULL,
   type            ENUM('rfid', 'manual') NOT NULL,
   time_in         DATETIME        NOT NULL,
   time_out        DATETIME        NULL,
   PRIMARY KEY (id),
   KEY idx_visitor_attendance_time_in (time_in),
   KEY idx_visitor_attendance_person_time_in (visitor_data_id, time_in),
+  KEY idx_visitor_attendance_card_time_in (rfid_number, time_in),
   KEY idx_visitor_attendance_type_time_in (type, time_in),
   CONSTRAINT fk_visitor_attendance_visitor_data FOREIGN KEY (visitor_data_id) REFERENCES visitors_data (id) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS visitor_cards (
+  rfid_number VARCHAR(32) NOT NULL,
+  PRIMARY KEY (rfid_number)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Custom messages shown on the kiosk when a specific student ID is scanned:

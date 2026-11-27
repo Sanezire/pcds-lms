@@ -5,6 +5,7 @@ import cookieParser from 'cookie-parser';
 import { config } from './config.js';
 import { pool } from './db.js';
 import { purgeExpiredSessions } from './sessions.js';
+import { closeStaleAnonymousVisits } from './attendance.js';
 import { apiLimiter } from './middleware/rateLimit.js';
 import { requireCustomHeader } from './middleware/auth.js';
 import authRoutes from './routes/auth.js';
@@ -109,6 +110,11 @@ const cleanup = setInterval(() => {
   purgeExpiredSessions().catch((err) => console.error('Session cleanup failed:', err.message));
 }, 60 * 60 * 1000);
 cleanup.unref();
+
+const closeVisitors = () => closeStaleAnonymousVisits().catch((err) => console.error('Visitor cleanup failed:', err.message));
+closeVisitors();
+const visitorSweep = setInterval(closeVisitors, 15 * 60 * 1000);
+visitorSweep.unref();
 
 const shutdown = () => {
   closeAllClients();

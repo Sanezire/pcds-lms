@@ -23,6 +23,8 @@ function bound(day, addDays) {
   return new Date(t).toISOString().slice(0, 19).replace('T', ' ');
 }
 
+const ANONYMOUS_KEY = `CONCAT('V-', SUBSTRING(SHA2(COALESCE(a.rfid_number, CONCAT('manual-', a.id)), 256), 1, 12)) COLLATE utf8mb4_unicode_ci`;
+
 const categoriesFor = (category) => {
   if (category && !CATEGORIES[category]) throw new Error(`Invalid category ${category}`);
   return category ? [CATEGORIES[category]] : Object.values(CATEGORIES);
@@ -36,22 +38,24 @@ export function visitsSql(fromDay = null, toDay = null, category = null) {
   ].filter(Boolean);
   const where = range.length ? `WHERE ${range.join(' AND ')}` : '';
   return categoriesFor(category)
-    .map(
-      (c) => `
+    .map((c) => {
+      const visitor = c.key === 'visitor';
+      return `
   SELECT CAST('${c.key}' AS CHAR(10)) AS category,
          CAST(a.type AS CHAR(10)) AS attendance_type,
          a.id AS source_id,
-         p.full_name AS student_name,
-         p.${c.idColumn} AS student_id,
-         CAST(p.${c.groupColumn} AS CHAR(100)) AS course,
+         ${visitor ? "COALESCE(p.full_name, 'Visitor')" : 'p.full_name'} AS student_name,
+         ${visitor ? `COALESCE(p.${c.idColumn}, ${ANONYMOUS_KEY})` : `p.${c.idColumn}`} AS student_id,
+         CAST(${visitor ? `COALESCE(p.${c.groupColumn}, '')` : `p.${c.groupColumn}`} AS CHAR(100)) AS course,
          CAST(p.gender AS CHAR(10)) AS gender,
          ${c.key === 'student' ? 'CAST(p.year_level AS UNSIGNED)' : 'CAST(NULL AS UNSIGNED)'} AS year_level,
          a.time_in AS time_in,
-         a.time_out AS time_out
+         a.time_out AS time_out,
+         ${visitor ? 'CAST(a.visitor_data_id IS NULL AS UNSIGNED)' : 'CAST(0 AS UNSIGNED)'} AS anonymous
     FROM ${c.attendance} a
-    JOIN ${c.records} p ON p.id = a.${c.fk}
-   ${where}`
-    )
+    ${visitor ? 'LEFT JOIN' : 'JOIN'} ${c.records} p ON p.id = a.${c.fk}
+   ${where}`;
+    })
     .join('\n  UNION ALL');
 }
 

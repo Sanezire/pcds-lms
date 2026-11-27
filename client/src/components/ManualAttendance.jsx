@@ -31,7 +31,9 @@ function NewEntryForm({ record, onSaved, onClose }) {
   // being edited stays in its own category.
   const [category, setCategory] = useState(record?.category || 'student');
   const [student, setStudent] = useState(record || null);
+  const requestId = useRef(`${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`);
   const words = categoryOf(category);
+  const anonymous = category === 'visitor' && !record;
   const [error, setError] = useState('');
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -45,12 +47,12 @@ function NewEntryForm({ record, onSaved, onClose }) {
   async function onSubmit(e) {
     e.preventDefault();
     setFormError('');
-    if (!student) return setError(`Choose a ${words.person} from the search results.`);
-    if (!record && student.inactive) return setError(`This ${words.person} is inactive and cannot be timed in.`);
+    if (!anonymous && !student) return setError(`Choose a ${words.person} from the search results.`);
+    if (!record && student?.inactive) return setError(`This ${words.person} is inactive and cannot be timed in.`);
 
     setSubmitting(true);
     try {
-      const body = { category, studentId: student.studentId };
+      const body = anonymous ? { category, requestId: requestId.current } : { category, studentId: student.studentId };
       const data = record
         ? await api(`/manual-attendance/${record.category}/${record.id}`, { method: 'PATCH', body })
         : await api('/manual-attendance', { method: 'POST', body });
@@ -91,33 +93,51 @@ function NewEntryForm({ record, onSaved, onClose }) {
         </div>
       )}
       <p className="modal-note">
-        {record
-          ? `Search for a different ${words.person} to move this entry to them. The recorded times stay the same.`
-          : `Search for the ${words.person} in the ${words.person === 'faculty member' ? 'faculty' : words.person} records. Time In is recorded when you submit.`}
+        {anonymous
+          ? 'Visitors do not need to be registered. Time In is recorded as a Visitor when you submit.'
+          : record
+            ? `Search for a different ${words.person} to move this entry to them. The recorded times stay the same.`
+            : `Search for the ${words.person} in the ${words.person === 'faculty member' ? 'faculty' : words.person} records. Time In is recorded when you submit.`}
       </p>
       {formError && (
         <div className="alert alert-error" role="alert">
           {formError}
         </div>
       )}
-      <StudentSearch key={category} category={category} onPick={pick} />
+      {!anonymous && (
+        <StudentSearch
+          key={category}
+          category={category}
+          onPick={pick}
+          onVisitor={record ? null : () => {
+            setCategory('visitor');
+            setStudent(null);
+            setError('');
+            setFormError('');
+          }}
+        />
+      )}
       {error && (
         <p className="error-text" role="alert">
           {error}
         </p>
       )}
-      <Field label="Name" name="name" readOnly tabIndex={-1} placeholder={`Choose a ${words.person} above`} value={show(student?.name)} />
-      <Field label={words.idLabel} name="studentId" readOnly tabIndex={-1} value={show(student?.studentId)} />
-      <Field label={words.groupLabel} name="course" readOnly tabIndex={-1} value={show(student?.course)} />
-      {category === 'student' && (
-        <Field label="Year level" name="yearLevel" readOnly tabIndex={-1} value={student?.yearLevel ? yearLabel(student.yearLevel) : ''} />
+      {!anonymous && (
+        <>
+          <Field label="Name" name="name" readOnly tabIndex={-1} placeholder={`Choose a ${words.person} above`} value={show(student?.name)} />
+          <Field label={words.idLabel} name="studentId" readOnly tabIndex={-1} value={show(student?.studentId)} />
+          <Field label={words.groupLabel} name="course" readOnly tabIndex={-1} value={show(student?.course)} />
+          {category === 'student' && (
+            <Field label="Year level" name="yearLevel" readOnly tabIndex={-1} value={student?.yearLevel ? yearLabel(student.yearLevel) : ''} />
+          )}
+          <Field label="Gender" name="gender" readOnly tabIndex={-1} value={student ? genderLabel(student.gender) : ''} />
+        </>
       )}
-      <Field label="Gender" name="gender" readOnly tabIndex={-1} value={student ? genderLabel(student.gender) : ''} />
       <div className="modal-actions">
         <button type="button" className="btn btn-quiet btn-lg" onClick={onClose}>
           Cancel
         </button>
-        <button type="submit" className="btn btn-primary btn-lg" disabled={submitting || !student}>
+        <button type="submit" className="btn btn-primary btn-lg" disabled={submitting || (!anonymous && !student)}>
           {submitting ? (record ? 'Saving…' : 'Recording…') : record ? 'Save changes' : 'Record Time In'}
         </button>
       </div>
@@ -126,7 +146,7 @@ function NewEntryForm({ record, onSaved, onClose }) {
 }
 
 // Looks people up in the records of one category. Choosing one fills in the form.
-function StudentSearch({ category = 'student', onPick }) {
+function StudentSearch({ category = 'student', onPick, onVisitor = null }) {
   const words = categoryOf(category);
   const inputId = useId();
   const [term, setTerm] = useState('');
@@ -187,8 +207,12 @@ function StudentSearch({ category = 'student', onPick }) {
         {!searching && failed && <span className="error-text">Search is unavailable. Try again in a moment.</span>}
         {!searching && !failed && results && results.length === 0 && (
           <span className="muted">
-            No {words.person} found. Only {words.plural.toLowerCase()} in the records can be recorded
-            {category === 'student' ? '.' : `; add them on the Records screen first.`}
+            No {words.person} found. Only {words.plural.toLowerCase()} in the records can be recorded here.{' '}
+            {onVisitor && (
+              <button type="button" className="link-button" onClick={onVisitor}>
+                Record as a Visitor instead
+              </button>
+            )}
           </span>
         )}
       </div>
@@ -250,24 +274,30 @@ function RecordDetails({ record, onTimedOut, onClose }) {
           <dt>Category</dt>
           <dd>{categoryOf(record.category).label}</dd>
         </div>
-        <div>
-          <dt>{categoryOf(record.category).idLabel}</dt>
-          <dd>{record.studentId}</dd>
-        </div>
-        <div>
-          <dt>{categoryOf(record.category).groupLabel}</dt>
-          <dd>{record.course || 'Not recorded'}</dd>
-        </div>
+        {!record.anonymous && (
+          <>
+            <div>
+              <dt>{categoryOf(record.category).idLabel}</dt>
+              <dd>{record.studentId}</dd>
+            </div>
+            <div>
+              <dt>{categoryOf(record.category).groupLabel}</dt>
+              <dd>{record.course || 'Not recorded'}</dd>
+            </div>
+          </>
+        )}
         {record.category === 'student' && (
           <div>
             <dt>Year level</dt>
             <dd>{record.yearLevel ? yearLabel(record.yearLevel) : 'Not recorded'}</dd>
           </div>
         )}
-        <div>
-          <dt>Gender</dt>
-          <dd>{genderLabel(record.gender)}</dd>
-        </div>
+        {!record.anonymous && (
+          <div>
+            <dt>Gender</dt>
+            <dd>{genderLabel(record.gender)}</dd>
+          </div>
+        )}
         <div>
           <dt>Time In</dt>
           <dd>{formatTime(record.timeIn)}</dd>
@@ -426,7 +456,7 @@ export function EntryRow({ record: r, busy, onOpen, onEdit, onDelete }) {
         <span className={`status ${inside ? 'status-in' : 'status-muted'}`}>{inside ? 'Timed in' : 'Timed out'}</span>
       </span>
       <div className="entry-actions">
-        <IconButton kind="edit" label={`Edit ${r.name}`} onClick={onEdit} />
+        {!r.anonymous && <IconButton kind="edit" label={`Edit ${r.name}`} onClick={onEdit} />}
         <RowMenu name={r.name} onDelete={onDelete} disabled={busy} />
       </div>
     </li>

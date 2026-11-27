@@ -6,7 +6,7 @@ import { kioskScanLimiter } from '../middleware/rateLimit.js';
 import { publish } from '../events.js';
 import { readPinned } from './messages.js';
 import { ensureStudentsTable } from '../migrate.js';
-import { lockPerson, closeStaleVisits } from '../attendance.js';
+import { lockPerson, closeStaleVisits, registerCard, lockCard, closeStaleCardVisits } from '../attendance.js';
 import { CATEGORIES } from '../people.js';
 import { libraryStatus } from '../libraryHours.js';
 
@@ -17,25 +17,26 @@ const router = Router();
 
 const ID_PATTERN = /^[A-Za-z0-9_-]{3,32}$/;
 const DUPLICATE_WINDOW_MS = 5000;
+const CARD_PATTERN = /^[0-9A-Fa-f]{4,32}$/;
 
 // Everything the kiosk screen needs. The kiosk has no sign-in, so nothing here
 // reads or changes staff data: it only records taps and reads messages meant
 // for the screen. An optional KIOSK_KEY can lock these routes to one device.
 router.use(requireKioskKey);
 
-// RFID attendance belongs to a registered record: a student, a faculty member or
-// a visitor (visitor pass card). A card number is only ever on one record.
 async function findSubject(scanned) {
   await ensureStudentsTable();
   const rfid = scanned.toUpperCase();
   for (const c of Object.values(CATEGORIES)) {
     const cards = await query(
-      `SELECT id, ${c.idColumn} AS label FROM ${c.records} WHERE rfid_number = ? AND status = 'active' LIMIT 1`,
+      `SELECT id, ${c.idColumn} AS label, status FROM ${c.records} WHERE rfid_number = ? LIMIT 1`,
       [rfid]
     );
-    if (cards[0]) return { category: c.key, id: cards[0].id, label: cards[0].label };
+    if (cards[0]) {
+      return cards[0].status === 'active' ? { category: c.key, id: cards[0].id, label: cards[0].label } : null;
+    }
   }
-  return null;
+  return CARD_PATTERN.test(rfid) ? { category: 'visitor', anonymous: true, rfid } : null;
 }
 
 // Records one card tap. A tap starts a visit (Time In); the next tap closes it
@@ -57,19 +58,34 @@ router.post('/scan', kioskScanLimiter, async (req, res, next) => {
     if (!student) throw httpError(404, 'Scan failed.');
 
     const table = CATEGORIES[student.category];
+    if (student.anonymous) await registerCard(student.rfid);
     const result = await withTransaction(async (tx) => {
-      // Taps for the same person are handled one at a time.
-      await lockPerson(tx, student.category, student.id);
-      const now = new Date();
-      await closeStaleVisits(tx, student.category, student.id, now.getTime());
-
-      const [last] = await tx.query(
-        `SELECT id, time_in, time_out FROM ${table.attendance}
-          WHERE ${table.fk} = ?
-          ORDER BY time_in DESC, id DESC
-          LIMIT 1`,
-        [student.id]
-      );
+      let last;
+      let now;
+      if (student.anonymous) {
+        await lockCard(tx, student.rfid);
+        now = new Date();
+        await closeStaleCardVisits(tx, student.rfid, now.getTime());
+        [last] = await tx.query(
+          `SELECT id, time_in, time_out FROM visitor_attendance
+            WHERE visitor_data_id IS NULL AND rfid_number = ?
+            ORDER BY time_in DESC, id DESC
+            LIMIT 1`,
+          [student.rfid]
+        );
+      } else {
+        // Taps for the same person are handled one at a time.
+        await lockPerson(tx, student.category, student.id);
+        now = new Date();
+        await closeStaleVisits(tx, student.category, student.id, now.getTime());
+        [last] = await tx.query(
+          `SELECT id, time_in, time_out FROM ${table.attendance}
+            WHERE ${table.fk} = ?
+            ORDER BY time_in DESC, id DESC
+            LIMIT 1`,
+          [student.id]
+        );
+      }
 
       // A card held on the reader can fire twice. Repeat the last result
       // instead of flipping Time In to Time Out by accident.
@@ -84,13 +100,20 @@ router.post('/scan', kioskScanLimiter, async (req, res, next) => {
         await tx.query(`UPDATE ${table.attendance} SET time_out = ? WHERE id = ?`, [now, last.id]);
         return { action: 'out', at: now };
       }
-      await tx.query(`INSERT INTO ${table.attendance} (${table.fk}, type, time_in) VALUES (?, 'rfid', ?)`, [student.id, now]);
+      if (student.anonymous) {
+        await tx.query(
+          `INSERT INTO visitor_attendance (visitor_data_id, rfid_number, type, time_in) VALUES (NULL, ?, 'rfid', ?)`,
+          [student.rfid, now]
+        );
+      } else {
+        await tx.query(`INSERT INTO ${table.attendance} (${table.fk}, type, time_in) VALUES (?, 'rfid', ?)`, [student.id, now]);
+      }
       return { action: 'in', at: now };
     });
 
     res.set('Cache-Control', 'no-store');
     const attendance = {
-      studentId: student.label,
+      studentId: student.category === 'visitor' ? 'Visitor' : student.label,
       category: student.category,
       action: result.action,
       recordedAt: result.at.toISOString(),
@@ -101,10 +124,12 @@ router.post('/scan', kioskScanLimiter, async (req, res, next) => {
     // A custom message set for this ID is shown by the kiosk before the result:
     // the Time In message on Time In, the Time Out message on Time Out. Repeat
     // taps above do not include it.
-    const rules = await query(
-      'SELECT message, message_out FROM message_rules WHERE student_id = ? AND enabled = 1 LIMIT 1',
-      [String(student.label).toUpperCase()]
-    );
+    const rules = student.anonymous
+      ? []
+      : await query(
+          'SELECT message, message_out FROM message_rules WHERE student_id = ? AND enabled = 1 LIMIT 1',
+          [String(student.label).toUpperCase()]
+        );
 
     res.json({
       attendance,

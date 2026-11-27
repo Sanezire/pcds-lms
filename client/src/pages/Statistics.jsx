@@ -296,7 +296,7 @@ function AttendanceLogs() {
                         </>
                       )}
                     </td>
-                    <td>{r.studentId}</td>
+                    <td>{r.studentId ?? <span className="muted">Not applicable</span>}</td>
                     <td>{r.course || <span className="muted">Not recorded</span>}</td>
                     <td>{genderLabel(r.gender) || <span className="muted">Not recorded</span>}</td>
                     <td>{formatTime(r.timeIn)}</td>
