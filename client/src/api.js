@@ -108,3 +108,28 @@ export async function download(path, { method = 'GET', body } = {}) {
   const match = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') || '');
   return { blob: await res.blob(), filename: match ? match[1] : 'attendance-export' };
 }
+
+export async function upload(path, file) {
+  let res;
+  try {
+    res = await fetch(`/api${path}`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'X-Requested-With': 'pcds-lms', 'Content-Type': 'application/octet-stream' },
+      body: file,
+    });
+  } catch {
+    throw new ApiError('Cannot reach the server. Check your connection and try again.', 0);
+  }
+  let data = null;
+  try {
+    data = await res.json();
+  } catch {
+    data = null;
+  }
+  if (!res.ok) {
+    if (res.status === 401) onUnauthorized();
+    throw new ApiError(data?.error?.message || 'Something went wrong. Try again.', res.status);
+  }
+  return data;
+}

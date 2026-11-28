@@ -9,6 +9,7 @@ import { ensureStudentsTable } from '../migrate.js';
 import { lockPerson, closeStaleVisits, registerCard, lockCard, closeStaleCardVisits } from '../attendance.js';
 import { CATEGORIES } from '../people.js';
 import { libraryStatus } from '../libraryHours.js';
+import { photoUrl } from '../photos.js';
 
 // Other routes import this from here.
 export { ensureStudentsTable };
@@ -28,12 +29,15 @@ async function findSubject(scanned) {
   await ensureStudentsTable();
   const rfid = scanned.toUpperCase();
   for (const c of Object.values(CATEGORIES)) {
+    const photo = c.key === 'visitor' ? 'NULL' : 'photo_path';
     const cards = await query(
-      `SELECT id, ${c.idColumn} AS label, status FROM ${c.records} WHERE rfid_number = ? LIMIT 1`,
+      `SELECT id, ${c.idColumn} AS label, full_name, ${photo} AS photo_path, status FROM ${c.records} WHERE rfid_number = ? LIMIT 1`,
       [rfid]
     );
     if (cards[0]) {
-      return cards[0].status === 'active' ? { category: c.key, id: cards[0].id, label: cards[0].label } : null;
+      return cards[0].status === 'active'
+        ? { category: c.key, id: cards[0].id, label: cards[0].label, name: cards[0].full_name, photo: cards[0].photo_path }
+        : null;
     }
   }
   return CARD_PATTERN.test(rfid) ? { category: 'visitor', anonymous: true, rfid } : null;
@@ -114,6 +118,8 @@ router.post('/scan', kioskScanLimiter, async (req, res, next) => {
     res.set('Cache-Control', 'no-store');
     const attendance = {
       studentId: student.category === 'visitor' ? 'Visitor' : student.label,
+      fullName: student.category === 'visitor' ? null : student.name,
+      photoUrl: student.category === 'visitor' ? null : photoUrl(student.photo),
       category: student.category,
       action: result.action,
       recordedAt: result.at.toISOString(),

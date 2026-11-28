@@ -1,4 +1,6 @@
 import 'dotenv/config';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const num = (value, fallback) => {
   const n = Number(value);
@@ -39,6 +41,7 @@ const isProd = process.env.NODE_ENV === 'production';
 
 export const config = {
   isProd,
+  uploadDir: path.resolve(process.env.UPLOAD_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'uploads')),
   port: num(process.env.PORT, 4000),
   clientOrigin: process.env.CLIENT_ORIGIN || 'http://localhost:5173',
   trustProxy: process.env.TRUST_PROXY === '1',

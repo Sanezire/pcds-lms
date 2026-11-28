@@ -31,6 +31,18 @@ try {
     console.log('Added message_rules.message_out.');
   }
 
+  for (const table of ['students_data', 'faculty_data']) {
+    const [has] = await connection.query(
+      `SELECT COUNT(*) AS n FROM information_schema.columns
+        WHERE table_schema = DATABASE() AND table_name = ? AND column_name = 'photo_path'`,
+      [table]
+    );
+    if (!has[0].n) {
+      await connection.query(`ALTER TABLE ${table} ADD COLUMN photo_path VARCHAR(255) NULL`);
+      console.log(`Added ${table}.photo_path.`);
+    }
+  }
+
   console.log('Database schema is ready.');
 } finally {
   await connection.end();
