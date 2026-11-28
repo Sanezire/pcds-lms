@@ -33,9 +33,7 @@ export default function PhotoField({ url, photo, onChange, busy = false, error =
 
   return (
     <div className="field photo-field">
-      <span className="photo-field-label">
-        Profile photo <span className="muted">(optional)</span>
-      </span>
+      <span className="photo-field-label">Profile photo</span>
       <div className="photo-field-body">
         <Avatar key={shown || 'none'} url={shown} size={76} />
         <div className="photo-field-controls">
