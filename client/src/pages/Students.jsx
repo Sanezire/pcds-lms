@@ -4,8 +4,8 @@ import PeopleRecords from '../components/PeopleRecords.jsx';
 
 const VIEWS = [
   { id: 'records', label: 'Students', lead: 'Add, import and manage student records.' },
-  { id: 'deactivation', label: 'Deactivation', lead: 'Deactivate students individually, in groups, or by importing student IDs.' },
   { id: 'faculty', label: 'Faculty', lead: 'Add and manage faculty records (teachers and instructors).' },
+  { id: 'deactivation', label: 'Deactivation', lead: 'Deactivate students individually, in groups, or by importing student IDs.' },
   { id: 'visitors', label: 'Visitors', lead: 'Add and manage visitor records and visitor pass cards.' },
 ];
 
