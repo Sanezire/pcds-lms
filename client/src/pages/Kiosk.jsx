@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError, kioskKey } from '../api.js';
 import { useLiveReload } from '../live.js';
+import Avatar from '../components/Avatar.jsx';
 import { WELCOME_TEXT, GOODBYE_TEXT } from '../toast.js';
 import { categoryOf } from '../categories.js';
 import '../kiosk.css';
@@ -447,7 +448,9 @@ export default function Kiosk() {
                   </div>
                   <div className="kiosk-idcard-body">
                     <p className="kiosk-idcard-action">{ACTION_LABEL[result.action] || ''}</p>
-                    <img className="kiosk-idcard-photo" src={LOGO_SRC} alt="" />
+                    <Avatar url={result.photoUrl} className="kiosk-idcard-photo" />
+                    {result.fullName && <p className="kiosk-idcard-name">{result.fullName}</p>}
+                    {result.category !== 'visitor' && <p className="kiosk-idcard-category">{categoryOf(result.category).label}</p>}
                     <p className="kiosk-idcard-ok">
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                         <path d="M5 12.5l4.5 4.5L19 7.5" />

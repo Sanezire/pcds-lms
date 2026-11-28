@@ -16,6 +16,7 @@ import studentRoutes from './routes/students.js';
 import { peopleRouter } from './routes/people.js';
 import auditLogRoutes from './routes/auditLogs.js';
 import { ensureSchema } from './migrate.js';
+import { servePhoto } from './photos.js';
 import { loadLibraryHours } from './libraryHours.js';
 import settingsRoutes from './routes/settings.js';
 import accountRoutes from './routes/accounts.js';
@@ -54,6 +55,8 @@ app.get('/api/health', (req, res) => res.set('Cache-Control', 'no-store').json({
 
 // Live-update stream: one long-lived connection per open screen, so it sits
 // outside the per-request rate limiter.
+app.get('/api/photos/:file', servePhoto);
+
 app.use('/api/events', eventRoutes);
 app.use('/api/kiosk/events', kioskStreamRouter);
 

@@ -510,12 +510,49 @@
   text-transform: uppercase;
 }
 .kiosk-idcard-photo {
-  width: 38%;
-  margin-top: 1.1em;
+  width: 40%;
+  margin-top: 0.9em;
   aspect-ratio: 1;
-  object-fit: contain;
-  background: none;
-  border: 0;
+  flex: none;
+  overflow: hidden;
+  border-radius: 50%;
+  border: 0.22em solid #fff;
+  background: #fff;
+  box-shadow: 0 0.2em 0.7em rgba(10, 40, 70, 0.28);
+}
+.kiosk-idcard-photo img,
+.kiosk-idcard-photo svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center top;
+}
+.kiosk-idcard-name {
+  max-width: 100%;
+  margin: 0.45em 0 0;
+  font-size: 1.4em;
+  font-weight: 800;
+  line-height: 1.15;
+  text-align: center;
+  color: #14304a;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.kiosk-idcard-category {
+  margin: 0;
+  padding: 0.15em 0.9em;
+  font-size: 0.78em;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--blue-700);
+  background: #fff;
+  border: 1px solid #c9e1f4;
+  border-radius: 999px;
 }
 .kiosk-idcard-ok {
   display: flex;

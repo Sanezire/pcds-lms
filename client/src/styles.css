@@ -2924,3 +2924,14 @@ select.field-select[name="role"] { width: 100%; }
 .entry-category-pick {
   margin-bottom: 12px;
 }
+
+.avatar { display: inline-block; flex: none; overflow: hidden; border-radius: 50%; background: #d6e0ea; vertical-align: middle; }
+.avatar img, .avatar .avatar-silhouette { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center top; }
+.student-name-btn { display: inline-flex; align-items: center; gap: 10px; }
+.photo-field { grid-column: 1 / -1; }
+.photo-field-label { display: block; margin-bottom: 8px; font-size: 0.875rem; font-weight: 600; }
+.photo-field-body { display: flex; align-items: center; gap: 16px; }
+.photo-field-controls { min-width: 0; }
+.photo-field-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.photo-field-rules { margin: 6px 0 0; font-size: 0.8125rem; }
+.photo-field-error { margin: 6px 0 0; font-size: 0.875rem; font-weight: 600; color: var(--danger); }

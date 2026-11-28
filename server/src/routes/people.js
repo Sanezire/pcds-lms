@@ -6,6 +6,7 @@ import { publish } from '../events.js';
 import { requireAuth, requireRole, httpError } from '../middleware/auth.js';
 import { validateFacultyRecord, validateVisitorRecord } from '../validation.js';
 import { CATEGORIES, findOwner, ownerText } from '../people.js';
+import { addPhotoRoutes, photoUrl, removePhotoFile } from '../photos.js';
 
 // Faculty and visitor records, managed by signed-in admins (the same access as
 // the student records). One router per category, built from the settings below.
@@ -16,7 +17,7 @@ const SETTINGS = {
   faculty: {
     validate: validateFacultyRecord,
     word: 'faculty member',
-    columns: 'id, rfid_number, faculty_id, full_name, department, gender, status',
+    columns: 'id, rfid_number, faculty_id, full_name, department, gender, status, photo_path',
     toRecord: (r) => ({
       id: r.id,
       rfidNumber: r.rfid_number,
@@ -25,6 +26,7 @@ const SETTINGS = {
       department: r.department,
       gender: r.gender,
       status: r.status,
+      photoUrl: photoUrl(r.photo_path),
     }),
     describe: (v, idText) => `${v.fullName} (${idText}), ${v.department}`,
   },
@@ -197,6 +199,10 @@ export function peopleRouter(category) {
     }
   });
 
+  if (category === 'faculty') {
+    addPhotoRoutes(router, { category: 'faculty', table: 'faculty_data', idColumn: 'faculty_id', word: 'faculty member' });
+  }
+
   router.delete('/:id', async (req, res, next) => {
     try {
       const id = Number(req.params.id);
@@ -213,6 +219,7 @@ export function peopleRouter(category) {
         throw err;
       }
 
+      if (category === 'faculty') await removePhotoFile(before.photo_path);
       publish('attendance');
       await recordAudit(req, `${category}.delete`, `Deleted ${s.word} ${before.full_name} (${before[c.idColumn]})`);
       res.json({ ok: true });

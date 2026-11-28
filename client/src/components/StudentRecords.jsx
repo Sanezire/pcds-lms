@@ -2,6 +2,9 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { Field } from './Field.jsx';
 import { showErrorToast, showSuccessToast } from '../toast.js';
+import Avatar from './Avatar.jsx';
+import PhotoField from './PhotoField.jsx';
+import { NO_PHOTO_CHANGE, syncPhoto } from '../profilePhoto.js';
 import Modal from './Modal.jsx';
 import IconButton from './IconButton.jsx';
 import { confirmDelete } from '../confirm.js';
@@ -90,6 +93,7 @@ function AddStudentForm({ onAdded }) {
   const [formError, setFormError] = useState('');
   const [notice, setNotice] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [photo, setPhoto] = useState(NO_PHOTO_CHANGE);
   const set = (k) => (e) => {
     setValues((v) => ({ ...v, [k]: k === 'rfidNumber' ? e.target.value.toUpperCase() : e.target.value }));
     setErrors((er) => ({ ...er, [k]: undefined }));
@@ -103,6 +107,13 @@ function AddStudentForm({ onAdded }) {
     setSaving(true);
     try {
       const r = await api('/students', { method: 'POST', body: values });
+      if (photo.file && r.id && r.action !== 'skipped') {
+        try {
+          await syncPhoto(`/students/${r.id}/photo`, photo);
+        } catch (err) {
+          showErrorToast('The photo was not saved', err.message);
+        }
+      }
       if (r.action === 'promoted') {
         showSuccessToast('Student promoted', `${yearLabel(r.fromYear)} to ${yearLabel(r.toYear)}`);
         setNotice({ kind: 'success', text: r.message });
@@ -113,6 +124,7 @@ function AddStudentForm({ onAdded }) {
       }
       setValues(EMPTY);
       setErrors({});
+      setPhoto(NO_PHOTO_CHANGE);
       if (r.action !== 'skipped') onAdded();
     } catch (err) {
       setErrors(err.fields || {});
@@ -139,8 +151,9 @@ function AddStudentForm({ onAdded }) {
         </div>
       )}
       <StudentFields values={values} errors={errors} set={set} />
+      <PhotoField url={null} photo={photo} onChange={setPhoto} />
       <div className="student-form-actions">
-        <button type="button" className="btn btn-quiet" onClick={() => { setValues(EMPTY); setErrors({}); setFormError(''); setNotice(null); }}>
+        <button type="button" className="btn btn-quiet" onClick={() => { setValues(EMPTY); setErrors({}); setFormError(''); setNotice(null); setPhoto(NO_PHOTO_CHANGE); }}>
           Clear
         </button>
         <button type="submit" className="btn btn-primary" disabled={saving}>
@@ -172,6 +185,10 @@ function StudentEditor({ student, closeRef, onSaved, onDelete, onClose }) {
   const [errors, setErrors] = useState({});
   const [formError, setFormError] = useState('');
   const [status, setStatus] = useState('');
+  const [photoUrl, setPhotoUrl] = useState(student.photoUrl || null);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoError, setPhotoError] = useState('');
+  const latestRef = useRef(student);
   const valuesRef = useRef(values);
   const savedRef = useRef(JSON.stringify(toValues(student)));
   const failedRef = useRef('');
@@ -207,6 +224,7 @@ function StudentEditor({ student, closeRef, onSaved, onDelete, onClose }) {
       setErrors({});
       setStatus('Saved');
       if (scanned) showSuccessToast('RFID number saved', next.fullName);
+      latestRef.current = r.student;
       onSaved(r.student);
       if (closeAfter) setTimeout(onClose, CLOSE_DELAY_MS);
       return true;
@@ -218,6 +236,22 @@ function StudentEditor({ student, closeRef, onSaved, onDelete, onClose }) {
       return false;
     } finally {
       savingRef.current = false;
+    }
+  }
+
+  async function changePhoto(change) {
+    setPhotoError('');
+    setPhotoBusy(true);
+    try {
+      const url = (await syncPhoto(`/students/${student.id}/photo`, change)) ?? null;
+      setPhotoUrl(url);
+      latestRef.current = { ...latestRef.current, photoUrl: url };
+      onSaved(latestRef.current);
+      showSuccessToast(change.file ? 'Photo saved' : 'Photo removed', latestRef.current.fullName);
+    } catch (err) {
+      setPhotoError(err.message);
+    } finally {
+      setPhotoBusy(false);
     }
   }
 
@@ -285,6 +319,7 @@ function StudentEditor({ student, closeRef, onSaved, onDelete, onClose }) {
           {formError}
         </div>
       )}
+      <PhotoField url={photoUrl} photo={NO_PHOTO_CHANGE} onChange={changePhoto} busy={photoBusy} error={photoError} />
       <StudentFields
         values={values}
         errors={errors}
@@ -680,6 +715,7 @@ function StudentList({ refreshKey, view = 'records' }) {
                   {view === 'deactivation' && <td><input type="checkbox" aria-label={`Select ${s.fullName}`} checked={selected.includes(s.id)} onClick={(e) => e.stopPropagation()} onChange={(e) => setSelected((old) => e.target.checked ? [...old, s.id] : old.filter((id) => id !== s.id))} /></td>}
                   <td>
                     <button type="button" className="student-name-btn" onClick={() => setModal({ student: s })}>
+                      <Avatar url={s.photoUrl} size={30} />
                       {s.fullName}
                     </button>
                   </td>

@@ -79,6 +79,20 @@ async function ensureAnonymousVisitors() {
   if (!index.length) await query('CREATE INDEX idx_visitor_attendance_card_time_in ON visitor_attendance (rfid_number, time_in)');
 }
 
+async function ensurePhotoColumns() {
+  for (const table of ['students_data', 'faculty_data']) {
+    const found = await query(
+      `SELECT 1 FROM information_schema.columns
+        WHERE table_schema = DATABASE() AND table_name = ? AND column_name = 'photo_path'`,
+      [table]
+    );
+    if (!found.length) {
+      await query(`ALTER TABLE ${table} ADD COLUMN photo_path VARCHAR(255) NULL`);
+      console.log(`Added ${table}.photo_path.`);
+    }
+  }
+}
+
 export async function ensureSchema() {
   await query(
     `CREATE TABLE IF NOT EXISTS app_settings (
@@ -122,6 +136,7 @@ export async function ensureSchema() {
   await ensureStudentsTable();
   await ensurePeopleTables();
   await ensureAnonymousVisitors();
+  await ensurePhotoColumns();
   const hasStatus = await query("SELECT 1 FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='students_data' AND column_name='status'");
   if (!hasStatus.length) await query("ALTER TABLE students_data ADD COLUMN status ENUM('active','inactive') NOT NULL DEFAULT 'active'");
   const columns = async (table) => (await query(`SELECT COLUMN_NAME FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ?`, [table])).map((r) => r.COLUMN_NAME);

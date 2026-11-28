@@ -9,6 +9,7 @@ import { parseCsv } from '../csv.js';
 import { ensureStudentsTable } from './kiosk.js';
 import { MAX_YEAR_LEVEL, registerOrPromote, yearText } from '../studentPromotion.js';
 import { findOwner, ownerText, allRfidNumbers } from '../people.js';
+import { addPhotoRoutes, photoUrl, removePhotoFile } from '../photos.js';
 
 const router = Router();
 
@@ -48,6 +49,7 @@ const toStudent = (r) => ({
   gender: r.gender,
   yearLevel: r.year_level,
   status: r.status,
+  photoUrl: photoUrl(r.photo_path),
 });
 
 // A card number or student ID already held by a faculty member or visitor is
@@ -98,7 +100,7 @@ router.get('/', async (req, res, next) => {
 
     const [{ total }] = await query(`SELECT COUNT(*) AS total FROM students_data ${where}`, params);
     const rows = await query(
-      `SELECT id, rfid_number, student_id, full_name, course, gender, year_level, status
+      `SELECT id, rfid_number, student_id, full_name, course, gender, year_level, status, photo_path
          FROM students_data ${where}
         ORDER BY full_name ASC, id ASC
         LIMIT ? OFFSET ?`,
@@ -124,8 +126,10 @@ router.post('/', async (req, res, next) => {
     if (outcome.action === 'failed') {
       throw httpError(409, outcome.reason, { rfidNumber: outcome.reason });
     }
+    const [{ id: recordId } = {}] = await query('SELECT id FROM students_data WHERE student_id = ?', [values.studentId]);
     if (outcome.action === 'skipped') {
       return res.json({
+        id: recordId,
         action: 'skipped',
         message: `${outcome.name} (${values.studentId}) is already registered and is already in ${yearText(outcome.from)}, the highest year level. Nothing was changed.`,
       });
@@ -138,6 +142,7 @@ router.post('/', async (req, res, next) => {
         `Promoted student ${outcome.name} (${values.studentId}) from ${yearText(outcome.from)} to ${yearText(outcome.to)}`
       );
       return res.json({
+        id: recordId,
         action: 'promoted',
         fromYear: outcome.from,
         toYear: outcome.to,
@@ -146,7 +151,7 @@ router.post('/', async (req, res, next) => {
     }
 
     await recordAudit(req, 'student.add', `Added student ${values.fullName} (${values.studentId}), ${values.course}`);
-    res.status(201).json({ action: 'added', message: 'Student added.' });
+    res.status(201).json({ id: recordId, action: 'added', message: 'Student added.' });
   } catch (err) {
     next(err);
   }
@@ -180,7 +185,7 @@ router.patch('/:id', async (req, res, next) => {
     }
 
     const rows = await query(
-      'SELECT id, rfid_number, student_id, full_name, course, gender, year_level FROM students_data WHERE id = ?',
+      'SELECT id, rfid_number, student_id, full_name, course, gender, year_level, status, photo_path FROM students_data WHERE id = ?',
       [id]
     );
     publish('attendance');
@@ -195,13 +200,21 @@ router.patch('/:id', async (req, res, next) => {
   }
 });
 
+addPhotoRoutes(router, {
+  category: 'student',
+  table: 'students_data',
+  idColumn: 'student_id',
+  word: 'student',
+  ensure: ensureStudentsTable,
+});
+
 router.delete('/:id', async (req, res, next) => {
   try {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) throw httpError(400, 'Invalid student.');
 
     await ensureStudentsTable();
-    const rows = await query('SELECT student_id, full_name, course FROM students_data WHERE id = ?', [id]);
+    const rows = await query('SELECT student_id, full_name, course, photo_path FROM students_data WHERE id = ?', [id]);
     if (!rows[0]) throw httpError(404, 'Student not found.');
 
     try {
@@ -213,6 +226,7 @@ router.delete('/:id', async (req, res, next) => {
       throw err;
     }
 
+    await removePhotoFile(rows[0].photo_path);
     publish('attendance');
     await recordAudit(req, 'student.delete', `Deleted student ${rows[0].full_name} (${rows[0].student_id}), ${rows[0].course}`);
     res.json({ ok: true });
