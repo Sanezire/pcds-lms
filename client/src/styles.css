@@ -2890,8 +2890,6 @@ select.field-select[name="role"] { width: 100%; }
   .account-search { grid-column: 1 / -1; }
 }
 
-/* Category label (Faculty / Visitor) beside a name. The dot carries the colour;
-   the text stays in the normal ink. */
 .cat-badge {
   display: inline-flex;
   align-items: center;

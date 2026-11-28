@@ -288,13 +288,7 @@ function AttendanceLogs() {
                 {records.map((r) => (
                   <tr key={r.key}>
                     <td className="strong">
-                      {r.name}
-                      {r.category !== 'student' && (
-                        <>
-                          {' '}
-                          <CategoryBadge category={r.category} />
-                        </>
-                      )}
+                      {r.name} <CategoryBadge category={r.category} />
                     </td>
                     <td>{r.studentId ?? <span className="muted">Not applicable</span>}</td>
                     <td>{r.course || <span className="muted">Not recorded</span>}</td>
