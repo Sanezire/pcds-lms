@@ -23,7 +23,7 @@ function bound(day, addDays) {
   return new Date(t).toISOString().slice(0, 19).replace('T', ' ');
 }
 
-const ANONYMOUS_KEY = `CONCAT('V-', SUBSTRING(SHA2(COALESCE(a.rfid_number, CONCAT('manual-', a.id)), 256), 1, 12)) COLLATE utf8mb4_unicode_ci`;
+const ANONYMOUS_KEY = `CONCAT('V-', COALESCE(a.visitor_no, CONCAT('m', a.id))) COLLATE utf8mb4_unicode_ci`;
 
 const categoriesFor = (category) => {
   if (category && !CATEGORIES[category]) throw new Error(`Invalid category ${category}`);
@@ -44,7 +44,7 @@ export function visitsSql(fromDay = null, toDay = null, category = null) {
   SELECT CAST('${c.key}' AS CHAR(10)) AS category,
          CAST(a.type AS CHAR(10)) AS attendance_type,
          a.id AS source_id,
-         ${visitor ? "COALESCE(p.full_name, 'Visitor')" : 'p.full_name'} AS student_name,
+         ${visitor ? "COALESCE(p.full_name, CONCAT('Visitor #', a.visitor_no), 'Visitor')" : 'p.full_name'} AS student_name,
          ${visitor ? `COALESCE(p.${c.idColumn}, ${ANONYMOUS_KEY})` : `p.${c.idColumn}`} AS student_id,
          CAST(${visitor ? `COALESCE(p.${c.groupColumn}, '')` : `p.${c.groupColumn}`} AS CHAR(100)) AS course,
          CAST(p.gender AS CHAR(10)) AS gender,

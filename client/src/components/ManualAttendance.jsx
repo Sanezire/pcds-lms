@@ -11,6 +11,7 @@ import { showErrorToast, showSuccessToast } from '../toast.js';
 import { yearLabel } from '../yearLevels.js';
 import { CATEGORIES, CATEGORY_FILTERS, CATEGORY_KEYS, categoryOf } from '../categories.js';
 import CategoryBadge from './CategoryBadge.jsx';
+import VisitorName from './VisitorName.jsx';
 
 const GENDERS = [
   { value: 'male', label: 'Male' },
@@ -268,7 +269,7 @@ function RecordDetails({ record, onTimedOut, onClose }) {
       <dl className="details modal-details">
         <div>
           <dt>Name</dt>
-          <dd>{record.name}</dd>
+          <dd><VisitorName name={record.name} /></dd>
         </div>
         <div>
           <dt>Category</dt>
@@ -442,7 +443,7 @@ export function EntryRow({ record: r, busy, onOpen, onEdit, onDelete }) {
     >
       <div className="entry-student">
         <button type="button" className="entry-name" onClick={onOpen}>
-          {r.name}
+          <VisitorName name={r.name} />
         </button>
         <span className="entry-sub">
           <CategoryBadge category={r.category} />

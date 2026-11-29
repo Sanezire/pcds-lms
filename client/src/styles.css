@@ -2919,6 +2919,10 @@ select.field-select[name="role"] { width: 100%; }
 .cat-visitor::before {
   background: var(--series-4);
 }
+.visitor-no {
+  color: var(--blue-600);
+  font-variant-numeric: tabular-nums;
+}
 .entry-category-pick {
   margin-bottom: 12px;
 }

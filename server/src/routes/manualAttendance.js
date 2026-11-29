@@ -5,7 +5,7 @@ import { recordAudit } from '../audit.js';
 import { requireAuth, requireRole, httpError } from '../middleware/auth.js';
 import { publish } from '../events.js';
 import { ensureStudentsTable } from './kiosk.js';
-import { lockPerson, closeStaleVisits, findOpenVisit, startOfLocalDay, closeStaleAnonymousVisits } from '../attendance.js';
+import { lockPerson, closeStaleVisits, findOpenVisit, startOfLocalDay, closeStaleAnonymousVisits, nextVisitorNumber } from '../attendance.js';
 import { CATEGORIES, parseCategory } from '../people.js';
 import { libraryStatus } from '../libraryHours.js';
 
@@ -23,7 +23,7 @@ const branch = (c) => {
   return `
   SELECT '${c.key}' AS category, a.id,
          ${visitor ? `COALESCE(p.${c.idColumn}, '')` : `p.${c.idColumn}`} AS student_id,
-         ${visitor ? "COALESCE(p.full_name, 'Visitor')" : 'p.full_name'} AS student_name,
+         ${visitor ? "COALESCE(p.full_name, CONCAT('Visitor #', a.visitor_no), 'Visitor')" : 'p.full_name'} AS student_name,
          CAST(${visitor ? `COALESCE(p.${c.groupColumn}, '')` : `p.${c.groupColumn}`} AS CHAR(100)) AS course,
          ${c.key === 'student' ? 'CAST(p.year_level AS UNSIGNED)' : 'CAST(NULL AS UNSIGNED)'} AS year_level,
          CAST(p.gender AS CHAR(10)) AS gender, a.time_in, a.time_out,
@@ -258,7 +258,7 @@ const alreadyIn = () =>
 
 const LABEL = { student: 'student', faculty: 'faculty member', visitor: 'visitor' };
 const entryText = (category, row) =>
-  Number(row.anonymous) ? 'a visitor (no record)' : `${LABEL[category]} ${row.student_name} (${row.student_id})`;
+  Number(row.anonymous) ? `${row.student_name} (no record)` : `${LABEL[category]} ${row.student_name} (${row.student_id})`;
 const describe = (p) =>
   `${LABEL[p.category]} ${p.full_name} (${p.student_id})${p.course ? `, ${p.course}` : ''}${
     p.category === 'student' ? `, ${yearText(Number(p.year_level))}` : ''
@@ -292,18 +292,21 @@ async function timeInAnonymousVisitor(req, res) {
   const { fresh, id: pending } = issueOnce(requestId, async () => {
     await closeStaleAnonymousVisits();
     return withTransaction(async (tx) => {
+      const visitorNo = await nextVisitorNumber(tx);
       const result = await tx.query(
-        `INSERT INTO visitor_attendance (visitor_data_id, rfid_number, type, time_in) VALUES (NULL, NULL, 'manual', UTC_TIMESTAMP())`
+        `INSERT INTO visitor_attendance (visitor_data_id, rfid_number, visitor_no, type, time_in) VALUES (NULL, NULL, ?, 'manual', UTC_TIMESTAMP())`,
+        [visitorNo]
       );
       return result.insertId;
     });
   });
   const id = await pending;
+  const row = await readEntry('visitor', id);
   if (fresh) {
     publish('attendance');
-    await recordAudit(req, 'attendance.time_in', 'Timed in a visitor (no record)');
+    await recordAudit(req, 'attendance.time_in', `Timed in ${row.student_name} (no record)`);
   }
-  res.status(fresh ? 201 : 200).json({ record: toRecord(await readEntry('visitor', id)) });
+  res.status(fresh ? 201 : 200).json({ record: toRecord(row) });
 }
 
 // Time In is the server's clock at the moment of submission.

@@ -6,7 +6,7 @@ import { kioskScanLimiter } from '../middleware/rateLimit.js';
 import { publish } from '../events.js';
 import { readPinned } from './messages.js';
 import { ensureStudentsTable } from '../migrate.js';
-import { lockPerson, closeStaleVisits, registerCard, lockCard, closeStaleCardVisits } from '../attendance.js';
+import { lockPerson, closeStaleVisits, registerCard, lockCard, closeStaleCardVisits, visitorNumberForCard } from '../attendance.js';
 import { CATEGORIES } from '../people.js';
 import { libraryStatus } from '../libraryHours.js';
 import { photoUrl } from '../photos.js';
@@ -105,9 +105,10 @@ router.post('/scan', kioskScanLimiter, async (req, res, next) => {
         return { action: 'out', at: now };
       }
       if (student.anonymous) {
+        const visitorNo = await visitorNumberForCard(tx, student.rfid);
         await tx.query(
-          `INSERT INTO visitor_attendance (visitor_data_id, rfid_number, type, time_in) VALUES (NULL, ?, 'rfid', ?)`,
-          [student.rfid, now]
+          `INSERT INTO visitor_attendance (visitor_data_id, rfid_number, visitor_no, type, time_in) VALUES (NULL, ?, ?, 'rfid', ?)`,
+          [student.rfid, visitorNo, now]
         );
       } else {
         await tx.query(`INSERT INTO ${table.attendance} (${table.fk}, type, time_in) VALUES (?, 'rfid', ?)`, [student.id, now]);

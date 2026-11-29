@@ -136,6 +136,7 @@ CREATE TABLE IF NOT EXISTS visitor_attendance (
   id              BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   visitor_data_id BIGINT UNSIGNED NULL,
   rfid_number     VARCHAR(32)     NULL,
+  visitor_no      BIGINT UNSIGNED NULL,
   type            ENUM('rfid', 'manual') NOT NULL,
   time_in         DATETIME        NOT NULL,
   time_out        DATETIME        NULL,
@@ -143,14 +144,24 @@ CREATE TABLE IF NOT EXISTS visitor_attendance (
   KEY idx_visitor_attendance_time_in (time_in),
   KEY idx_visitor_attendance_person_time_in (visitor_data_id, time_in),
   KEY idx_visitor_attendance_card_time_in (rfid_number, time_in),
+  KEY idx_visitor_attendance_visitor_no (visitor_no),
   KEY idx_visitor_attendance_type_time_in (type, time_in),
   CONSTRAINT fk_visitor_attendance_visitor_data FOREIGN KEY (visitor_data_id) REFERENCES visitors_data (id) ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS visitor_cards (
-  rfid_number VARCHAR(32) NOT NULL,
+  rfid_number VARCHAR(32)     NOT NULL,
+  visitor_no  BIGINT UNSIGNED NULL,
   PRIMARY KEY (rfid_number)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS visitor_sequence (
+  id      TINYINT UNSIGNED NOT NULL,
+  last_no BIGINT UNSIGNED  NOT NULL DEFAULT 0,
+  PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT IGNORE INTO visitor_sequence (id, last_no) VALUES (1, 0);
 
 -- Custom messages shown on the kiosk when a specific student ID is scanned:
 -- one for Time In and one for Time Out.

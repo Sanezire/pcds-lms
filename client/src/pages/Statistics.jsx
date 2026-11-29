@@ -5,6 +5,7 @@ import { useLiveReload, useNow } from '../live.js';
 import Pagination from '../components/Pagination.jsx';
 import AnalyticsHub from '../components/AnalyticsHub.jsx';
 import CategoryBadge from '../components/CategoryBadge.jsx';
+import VisitorName from '../components/VisitorName.jsx';
 import { CATEGORY_FILTERS, categoryOf } from '../categories.js';
 
 const EMPTY = {
@@ -288,7 +289,7 @@ function AttendanceLogs() {
                 {records.map((r) => (
                   <tr key={r.key}>
                     <td className="strong">
-                      {r.name} <CategoryBadge category={r.category} />
+                      <VisitorName name={r.name} /> <CategoryBadge category={r.category} />
                     </td>
                     <td>{r.studentId ?? <span className="muted">Not applicable</span>}</td>
                     <td>{r.course || <span className="muted">Not recorded</span>}</td>
