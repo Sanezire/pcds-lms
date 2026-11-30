@@ -44,6 +44,7 @@ app.use(
 // path keeps the small one.
 const bulkJson = express.json({ limit: '10mb' });
 app.use('/api/students/import', bulkJson);
+app.use('/api/faculty/import', bulkJson);
 app.use('/api/students/deactivate', bulkJson);
 app.use('/api/students/reactivate', bulkJson);
 // An export can carry a long list of chosen programs, so it gets a larger body limit.

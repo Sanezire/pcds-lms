@@ -33,6 +33,7 @@ const ACTION_LABELS = {
   'faculty.delete': 'Faculty deleted',
   'faculty.deactivate': 'Faculty deactivated',
   'faculty.reactivate': 'Faculty reactivated',
+  'faculty.import': 'Faculty imported',
   'faculty.photo': 'Faculty photo updated',
   'faculty.photo_remove': 'Faculty photo removed',
   'visitor.add': 'Visitor added',

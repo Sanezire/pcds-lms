@@ -5,13 +5,29 @@ import { recordAudit } from '../audit.js';
 import { publish } from '../events.js';
 import { requireAuth, requireRole, httpError } from '../middleware/auth.js';
 import { validateFacultyRecord, validateVisitorRecord } from '../validation.js';
-import { CATEGORIES, findOwner, ownerText } from '../people.js';
+import { CATEGORIES, findOwner, ownerText, allRfidNumbers } from '../people.js';
+import { parseCsv } from '../csv.js';
 import { addPhotoRoutes, photoUrl, removePhotoFile } from '../photos.js';
 
 // Faculty and visitor records, managed by signed-in admins (the same access as
 // the student records). One router per category, built from the settings below.
 
 const PAGE_SIZE_MAX = 100;
+
+const FACULTY_HEADERS = {
+  rfidNumber: ['rfidnumber', 'rfid', 'rfidno', 'cardnumber', 'card'],
+  facultyId: ['facultyid', 'facultynumber', 'facultyno', 'employeeid', 'id'],
+  fullName: ['fullname', 'name', 'facultyname'],
+  department: ['department', 'dept'],
+  gender: ['gender', 'sex'],
+};
+const FACULTY_COLUMN_NAMES = {
+  rfidNumber: 'rfid_number',
+  facultyId: 'faculty_id',
+  fullName: 'full_name',
+  department: 'department',
+  gender: 'gender',
+};
 
 const SETTINGS = {
   faculty: {
@@ -126,6 +142,140 @@ export function peopleRouter(category) {
       next(err);
     }
   });
+
+  if (category === 'faculty') {
+    // Like the student import: the file is checked first, and nothing is saved
+    // until the request is sent again with commit set to true.
+    router.post('/import', async (req, res, next) => {
+      try {
+        const csv = typeof req.body?.csv === 'string' ? req.body.csv : '';
+        const commit = req.body?.commit === true;
+        if (!csv.trim()) throw httpError(400, 'The file is empty.');
+
+        const table = parseCsv(csv);
+        if (table.length < 2) throw httpError(400, 'The file needs a header row and at least one faculty member.');
+
+        const norm = (h) => h.toLowerCase().replace(/[^a-z]/g, '');
+        const columnOf = {};
+        table[0].cells.forEach((h, i) => {
+          const field = Object.keys(FACULTY_HEADERS).find((f) => FACULTY_HEADERS[f].includes(norm(h)));
+          if (field && columnOf[field] === undefined) columnOf[field] = i;
+        });
+        const missing = Object.keys(FACULTY_HEADERS).filter((f) => f !== 'rfidNumber' && columnOf[f] === undefined);
+        if (missing.length) {
+          throw httpError(400, `Missing column${missing.length > 1 ? 's' : ''}: ${missing.map((m) => FACULTY_COLUMN_NAMES[m]).join(', ')}.`);
+        }
+
+        const existing = new Map(
+          (await query('SELECT faculty_id, full_name, status FROM faculty_data')).map((r) => [String(r.faculty_id).toUpperCase(), r])
+        );
+        // An ID held by a student or a visitor cannot be given to faculty.
+        const otherIds = new Map();
+        for (const [records, column, who] of [
+          ['students_data', 'student_id', 'student'],
+          ['visitors_data', 'visitor_id', 'visitor'],
+        ]) {
+          for (const r of await query(`SELECT ${column} AS id, full_name FROM ${records}`)) {
+            otherIds.set(String(r.id).toUpperCase(), `${who} ${r.full_name}`);
+          }
+        }
+        const takenRfid = await allRfidNumbers();
+
+        const queue = [];
+        const skippedRows = [];
+        const failedRows = [];
+        const firstLine = new Map();
+        for (const { line, cells } of table.slice(1)) {
+          const raw = Object.fromEntries(
+            Object.keys(FACULTY_HEADERS).map((f) => [f, columnOf[f] === undefined ? '' : cells[columnOf[f]] ?? ''])
+          );
+          const { errors, values } = s.validate(raw);
+          if (Object.keys(errors).length) {
+            failedRows.push({ line, name: raw.fullName.trim(), reason: Object.values(errors).join(' ') });
+            continue;
+          }
+
+          if (firstLine.has(values.facultyId)) {
+            skippedRows.push({ line, name: values.fullName, reason: `This faculty ID was already handled on line ${firstLine.get(values.facultyId)} of the file.` });
+            continue;
+          }
+          firstLine.set(values.facultyId, line);
+
+          const current = existing.get(values.facultyId);
+          if (current) {
+            skippedRows.push({
+              line,
+              name: current.full_name,
+              reason: current.status === 'inactive' ? 'This faculty member is inactive and was skipped.' : 'Already registered. Nothing was changed.',
+            });
+            continue;
+          }
+          const other = otherIds.get(values.facultyId);
+          if (other) {
+            failedRows.push({ line, name: values.fullName, reason: `This ID is already used by ${other}.` });
+            continue;
+          }
+          if (values.rfidNumber && takenRfid.has(values.rfidNumber)) {
+            failedRows.push({ line, name: values.fullName, reason: 'RFID number already in use.' });
+            continue;
+          }
+          if (values.rfidNumber) takenRfid.add(values.rfidNumber);
+          queue.push({
+            line,
+            values,
+            preview: {
+              rfidNumber: values.rfidNumber,
+              facultyId: values.facultyId,
+              fullName: values.fullName,
+              department: values.department,
+              gender: values.gender,
+            },
+          });
+        }
+
+        let added = queue.length;
+        if (commit) {
+          const outcome = await withTransaction(async (tx) => {
+            const done = { added: 0, failed: [] };
+            for (const item of queue) {
+              try {
+                await tx.query(
+                  'INSERT INTO faculty_data (rfid_number, faculty_id, full_name, department, gender) VALUES (?, ?, ?, ?, ?)',
+                  [item.values.rfidNumber, item.values.facultyId, item.values.fullName, item.values.department, item.values.gender]
+                );
+                done.added += 1;
+              } catch (err) {
+                if (err.code !== 'ER_DUP_ENTRY') throw err;
+                done.failed.push({ line: item.line, name: item.values.fullName, reason: 'RFID number or faculty ID already in use.' });
+              }
+            }
+            return done;
+          });
+          added = outcome.added;
+          failedRows.push(...outcome.failed);
+          await recordAudit(
+            req,
+            'faculty.import',
+            `Imported a CSV file: ${added} added, ${skippedRows.length} skipped, ${failedRows.length} failed`
+          );
+        }
+
+        const byLine = (a, b) => a.line - b.line;
+        res.json({
+          committed: commit,
+          total: table.length - 1,
+          added,
+          skipped: skippedRows.length,
+          failed: failedRows.length,
+          preview: queue.slice(0, 5).map((q) => q.preview),
+          skippedRows: skippedRows.sort(byLine).slice(0, 100),
+          failedRows: failedRows.sort(byLine).slice(0, 100),
+        });
+      } catch (err) {
+        next(err);
+      }
+    });
+  }
 
   router.post('/', async (req, res, next) => {
     try {

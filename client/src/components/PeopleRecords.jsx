@@ -7,6 +7,7 @@ import PhotoField from './PhotoField.jsx';
 import { NO_PHOTO_CHANGE, syncPhoto } from '../profilePhoto.js';
 import Modal from './Modal.jsx';
 import IconButton from './IconButton.jsx';
+import FacultyImport from './FacultyImport.jsx';
 import { confirmDelete } from '../confirm.js';
 
 // Faculty and visitor records: add one, then find, edit, deactivate or delete them.
@@ -264,6 +265,7 @@ export default function PeopleRecords({ kind }) {
   const [page, setPage] = useState(1);
   const [refreshKey, setRefreshKey] = useState(0);
   const [editing, setEditing] = useState(null);
+  const [mode, setMode] = useState('manual');
   const refresh = useCallback(() => setRefreshKey((n) => n + 1), []);
 
   useEffect(() => {
@@ -320,8 +322,20 @@ export default function PeopleRecords({ kind }) {
             <h2 id={`add-${kind}-h`}>Add {k.many}</h2>
             <p className="muted">{k.intro}</p>
           </div>
+          {kind === 'faculty' && (
+            <div className="seg" role="radiogroup" aria-label="How to add faculty">
+              {[
+                ['manual', 'Enter manually'],
+                ['csv', 'Import CSV'],
+              ].map(([value, label]) => (
+                <button key={value} type="button" role="radio" aria-checked={mode === value} className={`seg-btn${mode === value ? ' is-active' : ''}`} onClick={() => setMode(value)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
-        <AddForm kind={kind} groups={groups} onAdded={refresh} />
+        {kind === 'faculty' && mode === 'csv' ? <FacultyImport onImported={refresh} /> : <AddForm kind={kind} groups={groups} onAdded={refresh} />}
       </section>
 
       <section className="panel table-panel" aria-labelledby={`${kind}-list-h`}>
