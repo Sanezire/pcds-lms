@@ -2082,6 +2082,7 @@ a:hover {
 .import-summary .is-zero dd { color: var(--muted); }
 .student-status-cell { white-space: nowrap; }
 .student-status-cell > span { display: inline-block; margin-right: 12px; }
+.deactivation-switch { margin-bottom: 16px; }
 .student-selection-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 0 0 12px 30px; }
 .student-deactivation-modal .field-select { display: flex; align-items: center; overflow-wrap: anywhere; white-space: normal; }
 .year-promoted { color: var(--blue-600); font-weight: 700; }

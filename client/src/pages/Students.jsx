@@ -1,11 +1,12 @@
 import { useSearchParams } from 'react-router-dom';
 import StudentRecords from '../components/StudentRecords.jsx';
 import PeopleRecords from '../components/PeopleRecords.jsx';
+import Deactivation from '../components/Deactivation.jsx';
 
 const VIEWS = [
   { id: 'records', label: 'Students', lead: 'Add, import and manage student records.' },
   { id: 'faculty', label: 'Faculty', lead: 'Add and manage faculty records (teachers and instructors).' },
-  { id: 'deactivation', label: 'Deactivation', lead: 'Deactivate students individually, in groups, or by importing student IDs.' },
+  { id: 'deactivation', label: 'Deactivation', lead: 'Deactivate students or faculty individually, in groups, or by importing their IDs.' },
   { id: 'visitors', label: 'Visitors', lead: 'Add and manage visitor records and visitor pass cards.' },
 ];
 
@@ -33,7 +34,8 @@ export default function Students() {
       </header>
       {view.id === 'faculty' && <PeopleRecords key="faculty" kind="faculty" />}
       {view.id === 'visitors' && <PeopleRecords key="visitor" kind="visitor" />}
-      {(view.id === 'records' || view.id === 'deactivation') && <StudentRecords key={view.id} view={view.id} />}
+      {view.id === 'records' && <StudentRecords key="records" view="records" />}
+      {view.id === 'deactivation' && <Deactivation key="deactivation" />}
     </div>
   );
 }

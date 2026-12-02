@@ -13,6 +13,12 @@ import { addPhotoRoutes, photoUrl, removePhotoFile } from '../photos.js';
 // the student records). One router per category, built from the settings below.
 
 const PAGE_SIZE_MAX = 100;
+const BATCH = 500;
+const chunk = (list) => {
+  const out = [];
+  for (let i = 0; i < list.length; i += BATCH) out.push(list.slice(i, i + BATCH));
+  return out;
+};
 
 const FACULTY_HEADERS = {
   rfidNumber: ['rfidnumber', 'rfid', 'rfidno', 'cardnumber', 'card'],
@@ -268,6 +274,124 @@ export function peopleRouter(category) {
           skipped: skippedRows.length,
           failed: failedRows.length,
           preview: queue.slice(0, 5).map((q) => q.preview),
+          skippedRows: skippedRows.sort(byLine).slice(0, 100),
+          failedRows: failedRows.sort(byLine).slice(0, 100),
+        });
+      } catch (err) {
+        next(err);
+      }
+    });
+  }
+
+  if (category === 'faculty') {
+    const switchStatus = (ids, from, to) =>
+      withTransaction(async (tx) => {
+        const changed = [];
+        for (const part of chunk(ids)) {
+          const found = await tx.query(
+            `SELECT id, faculty_id, full_name FROM faculty_data WHERE id IN (${part.map(() => '?').join(',')}) AND status = ? FOR UPDATE`,
+            [...part, from]
+          );
+          if (!found.length) continue;
+          await tx.query(`UPDATE faculty_data SET status = ? WHERE id IN (${found.map(() => '?').join(',')})`, [to, ...found.map((f) => f.id)]);
+          changed.push(...found);
+        }
+        return changed;
+      });
+
+    for (const [path, from, to, verb, past] of [
+      ['deactivate', 'active', 'inactive', 'Deactivated', 'deactivated'],
+      ['reactivate', 'inactive', 'active', 'Reactivated', 'reactivated'],
+    ]) {
+      router.post(`/${path}`, async (req, res, next) => {
+        try {
+          const ids = [...new Set((Array.isArray(req.body?.facultyIds) ? req.body.facultyIds : []).map(Number))];
+          if (!ids.length || ids.some((id) => !Number.isSafeInteger(id) || id <= 0)) {
+            throw httpError(400, `Choose valid faculty members to ${path}.`);
+          }
+          const changed = await switchStatus(ids, from, to);
+          for (const f of changed) await recordAudit(req, `faculty.${path}`, `${verb} faculty member ${f.full_name} (${f.faculty_id})`);
+          if (changed.length) publish('attendance');
+          res.json({ [past]: changed.length, unmatched: ids.length - changed.length });
+        } catch (err) {
+          next(err);
+        }
+      });
+    }
+
+    router.post('/deactivate/import', async (req, res, next) => {
+      try {
+        const csv = typeof req.body?.csv === 'string' ? req.body.csv : '';
+        const commit = req.body?.commit === true;
+        const table = parseCsv(csv);
+        if (table.length < 2) throw httpError(400, 'Provide a CSV with a header and at least one faculty row.');
+        const norm = (h) => h.toLowerCase().replace(/[^a-z]/g, '');
+        const idCol = table[0].cells.findIndex((h) => FACULTY_HEADERS.facultyId.includes(norm(h)));
+        if (idCol < 0) throw httpError(400, 'Missing column: faculty_id.');
+
+        const rows = table.slice(1).map(({ line, cells }) => ({ line, id: (cells[idCol] || '').trim() }));
+        const ids = [...new Set(rows.map((r) => r.id.toUpperCase()).filter(Boolean))];
+        const found = [];
+        for (const part of chunk(ids)) {
+          found.push(
+            ...(await query(
+              `SELECT id, rfid_number, faculty_id, full_name, department, gender, status FROM faculty_data
+                WHERE faculty_id IN (${part.map(() => '?').join(',')})`,
+              part
+            ))
+          );
+        }
+        const byId = new Map(found.map((f) => [String(f.faculty_id).toUpperCase(), f]));
+
+        const plan = [];
+        const skippedRows = [];
+        const failedRows = [];
+        const firstLine = new Map();
+        for (const { line, id } of rows) {
+          const key = id.toUpperCase();
+          const f = byId.get(key);
+          if (!id) {
+            failedRows.push({ line, reason: 'No faculty ID on this line.' });
+          } else if (firstLine.has(key)) {
+            skippedRows.push({ line, name: f?.full_name, reason: `This faculty ID was already handled on line ${firstLine.get(key)} of the file.` });
+          } else {
+            firstLine.set(key, line);
+            if (!f) failedRows.push({ line, name: id, reason: 'This faculty ID is not in the faculty records.' });
+            else if (f.status === 'inactive') skippedRows.push({ line, name: f.full_name, reason: 'This faculty member is already inactive.' });
+            else plan.push({ line, faculty: f });
+          }
+        }
+
+        let deactivated = plan.length;
+        if (commit && plan.length) {
+          const changed = await switchStatus(plan.map((p) => p.faculty.id), 'active', 'inactive');
+          const changedIds = new Set(changed.map((f) => f.id));
+          for (const p of plan) {
+            if (!changedIds.has(p.faculty.id)) {
+              skippedRows.push({ line: p.line, name: p.faculty.full_name, reason: 'This faculty member is already inactive.' });
+            }
+          }
+          deactivated = changed.length;
+          for (const f of changed) {
+            await recordAudit(req, 'faculty.deactivate', `Deactivated faculty member ${f.full_name} (${f.faculty_id}) by CSV import`);
+          }
+          if (changed.length) publish('attendance');
+        }
+
+        const byLine = (a, b) => a.line - b.line;
+        res.json({
+          committed: commit,
+          total: rows.length,
+          deactivated,
+          skipped: skippedRows.length,
+          failed: failedRows.length,
+          preview: plan.slice(0, 5).map((p) => ({
+            rfidNumber: p.faculty.rfid_number,
+            facultyId: p.faculty.faculty_id,
+            fullName: p.faculty.full_name,
+            department: p.faculty.department,
+            gender: p.faculty.gender,
+          })),
           skippedRows: skippedRows.sort(byLine).slice(0, 100),
           failedRows: failedRows.sort(byLine).slice(0, 100),
         });
